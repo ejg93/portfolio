@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 응답 본문까지 덮는 시간 상한. HttpRequest.timeout 은 응답 헤더가 올 때까지만 잰다 —
  * 헤더 뒤에 본문이 멈추면 끝없이 기다리고, 수집은 작업 스레드가 하나라 그대로 선다.
  */
-final class TimedHttp {
+public final class TimedHttp {
 
     /** 본문을 읽는 일. 읽은 값을 돌려준다 */
     interface Reader<T> {
@@ -28,7 +28,7 @@ final class TimedHttp {
     }
 
     /** 헤더부터 본문 끝까지 limit 안에 못 받으면 요청을 취소하고 HttpTimeoutException */
-    static <T> HttpResponse<T> send(HttpClient client, HttpRequest req, HttpResponse.BodyHandler<T> handler, Duration limit)
+    public static <T> HttpResponse<T> send(HttpClient client, HttpRequest req, HttpResponse.BodyHandler<T> handler, Duration limit)
             throws IOException, InterruptedException {
         CompletableFuture<HttpResponse<T>> f = client.sendAsync(req, handler);
         try {

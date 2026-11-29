@@ -20,14 +20,16 @@ const GRADES: Record<number, { label: string; color: string }> = {
   4: { label: '매우나쁨', color: 'var(--yt)' },
 }
 
-// 사이드바를 접었다 펴면 다시 마운트된다. 한 화면에서는 한 번만 부른다
+// 사이드바를 접었다 펴면 다시 마운트된다. 받은 값은 페이지를 새로 열 때까지 다시 안 부른다.
+// 못 받았으면 비워 둬서 다음 마운트가 다시 부른다(배포 중 백엔드가 늦게 뜨는 구간)
 let pending: Promise<Air | null> | null = null
 
 function loadAir(): Promise<Air | null> {
   pending ??= fetch(AIR)
     .then((r) => (r.ok ? (r.json() as Promise<Air>) : null))
-    .then((a) => (a?.ok ? a : null))
-    .catch(() => {
+    .catch(() => null)
+    .then((a) => {
+      if (a?.ok) return a
       pending = null
       return null
     })
@@ -67,6 +69,9 @@ export default function AirWidget() {
         서울 {air.station ?? '-'}
         {air.dataTime ? ` · ${air.dataTime.slice(5)} 기준` : ''}
       </div>
+      {/* 에어코리아 약관 7·8조 — 출처와 오류 가능성 표기 의무 */}
+      <div>출처 환경부·한국환경공단</div>
+      <div>인증 전 실시간 자료 · 오류 가능</div>
     </div>
   )
 }

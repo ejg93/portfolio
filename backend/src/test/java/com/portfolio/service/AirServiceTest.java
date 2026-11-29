@@ -13,6 +13,7 @@ import java.time.InstantSource;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 // 서비스를 진짜로 돌리고 에어코리아만 가짜 서버로 바꿔, 응답 읽기·캐시·실패 처리를 본다
 class AirServiceTest {
@@ -188,6 +189,20 @@ class AirServiceTest {
         answer.set(new Object[]{200, body()});
 
         assertThat(service.current().reason()).isEqualTo("UPSTREAM_ERROR");
+    }
+
+    @Test
+    @DisplayName("헤더 뒤 본문이 멈추면 시간 상한에서 끊고 UPSTREAM_ERROR 다")
+    void bodyStall() throws Exception {
+        try (StubServer stall = new StubServer()) {
+            stall.onStall(PATH);
+            ReflectionTestUtils.setField(service, "baseUrl", stall.url());
+            ReflectionTestUtils.setField(service, "bodyTimeout", Duration.ofMillis(500));
+
+            AirResponse r = assertTimeoutPreemptively(Duration.ofSeconds(5), service::current);
+
+            assertThat(r.reason()).isEqualTo("UPSTREAM_ERROR");
+        }
     }
 
     private static String body(String... rows) {

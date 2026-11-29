@@ -17,6 +17,23 @@ test('정상 응답이면 사이드바에 값·등급·기준 시각이 보인�
   await expect(rail(page).getByText('미세먼지 19㎍/㎥ 좋음', { exact: true })).toBeVisible()
   await expect(rail(page).getByText('초미세먼지 12㎍/㎥ 매우나쁨', { exact: true })).toBeVisible()
   await expect(rail(page).getByText('서울 중구 · 11-29 17:00 기준')).toBeVisible()
+  // 에어코리아 약관 7·8조 — 출처와 오류 가능성을 적는다
+  await expect(rail(page).getByText('출처 환경부·한국환경공단')).toBeVisible()
+  await expect(rail(page).getByText('인증 전 실시간 자료 · 오류 가능')).toBeVisible()
+})
+
+test('한 번 실패해도 사이드바를 다시 펴면 다시 부른다', async ({ page }) => {
+  let calls = 0
+  await page.route('**/api/air', (route) => {
+    calls += 1
+    return calls === 1 ? fulfillJson(route, 404, { code: 'NOT_FOUND' }) : fulfillJson(route, 200, OK)
+  })
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await expect.poll(() => calls).toBe(1)
+  await page.getByRole('button', { name: '메뉴 접기' }).click()
+  await page.getByRole('button', { name: '메뉴 펼치기' }).click()
+  await expect(rail(page).getByText('미세먼지 19㎍/㎥ 좋음', { exact: true })).toBeVisible()
+  expect(calls).toBe(2)
 })
 
 test('값·등급이 null 이면 - 로 적는다', async ({ page }) => {

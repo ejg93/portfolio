@@ -1,5 +1,6 @@
 package com.portfolio.service;
 
+import com.portfolio.cheongyak.TimedHttp;
 import com.portfolio.dto.AirResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,6 +61,9 @@ public class AirService {
 
     // 테스트가 시각을 갈아끼운다. final 이면 ReflectionTestUtils 로 못 바꾼다
     private InstantSource clock = InstantSource.system();
+
+    // 헤더 뒤에 본문이 멈춰도 이 안에 끝낸다. 잠금을 쥔 채 기다리면 모든 요청 스레드가 선다. 테스트가 줄인다
+    private Duration bodyTimeout = Duration.ofSeconds(15);
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
@@ -129,7 +133,7 @@ public class AirService {
                 .timeout(READ_TIMEOUT).header("Accept", "application/json").GET().build();
         HttpResponse<String> res;
         try {
-            res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            res = TimedHttp.send(httpClient, req, HttpResponse.BodyHandlers.ofString(), bodyTimeout);
         } catch (IOException e) {
             // 메시지에 URL(키 포함)이 섞일 수 있어 이름만 남긴다
             log.warn("에어코리아 API 연결 실패 - {}", e.getClass().getSimpleName());
