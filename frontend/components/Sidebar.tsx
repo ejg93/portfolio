@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { useHydrated, useMediaQuery, useStoredFlag } from '@/lib/clientStore'
+import AirWidget from './AirWidget'
 
 const menus = [
   { label: 'HOME',         href: '/',            icon: '⌂', desc: '소개' },
@@ -160,6 +161,7 @@ export default function Sidebar() {
         {!narrow && (
           <div style={{ marginTop: 'auto', paddingTop: '16px', flexShrink: 0 }}>
             <div style={{ height: '1px', background: 'var(--border)', marginBottom: '16px' }} />
+            <AirWidget />
             <div className="mono" style={{ fontSize: '10px', color: 'var(--muted)', lineHeight: 2 }}>
               <div>EXP: 5 YRS</div>
               <div>STACK: JSP/JAVA/SPRING</div>
