@@ -117,6 +117,20 @@ class CollectServiceTest {
     }
 
     @Test
+    @DisplayName("컬럼에 안 들어가는 공고 하나는 건너뛰고 나머지를 저장한다 — 수집은 OK")
+    void saveFailureSkipsOneNotice() {
+        when(client.fetchDetails(eq(ApplyhomeKind.APT), any())).thenReturn(List.of(
+                detail("1", "01", "01", "첫째"), detail("2", "01", "01", "가".repeat(201)), detail("3", "01", "01", "셋째")));
+        CollectRun run = service.run(running(), SINCE);
+
+        assertThat(run.status()).isEqualTo(CollectRun.OK);
+        assertThat(run.fetched()).isEqualTo(2);
+        assertThat(repo.findNotice("1", "1")).isPresent();
+        assertThat(repo.findNotice("2", "2")).isEmpty();
+        assertThat(repo.findNotice("3", "3")).isPresent();
+    }
+
+    @Test
     @DisplayName("공고문을 못 받아도(NO_LINK) 수집은 OK, 받은 수 0")
     void docFailureKeepsRunOk() {
         fiveKinds();
@@ -125,6 +139,33 @@ class CollectServiceTest {
         assertThat(run.status()).isEqualTo(CollectRun.OK);
         assertThat(run).extracting(CollectRun::docFetched, CollectRun::docOk, CollectRun::docPending).containsExactly(2, 0, 0);
         assertThat(repo.findNotice("1", "1").orElseThrow().docStatus()).isEqualTo("NO_LINK");
+    }
+
+    @Test
+    @DisplayName("공고문이 3건 연달아 일시 실패하면 단계를 끝낸다 — 남은 공고는 안 건드려 다음 실행이 받는다")
+    void docStageStopsAfterThreeTransient() {
+        when(client.fetchDetails(eq(ApplyhomeKind.APT), any())).thenReturn(List.of(detail("1", "01", "01", "하나"),
+                detail("2", "01", "01", "둘"), detail("3", "01", "01", "셋"), detail("4", "01", "01", "넷"), detail("5", "01", "01", "다섯")));
+        when(docClient.fetch(anyString(), anyString())).thenReturn(NoticeDoc.failed("HTTP_503"));
+        CollectRun run = service.run(running(), SINCE);
+
+        assertThat(run.status()).isEqualTo(CollectRun.OK);
+        verify(docClient, times(3)).fetch(anyString(), anyString());
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM cheongyak_notice WHERE doc_status = 'HTTP_503'").query(Integer.class).single()).isEqualTo(3);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM cheongyak_notice WHERE doc_status IS NULL").query(Integer.class).single()).isEqualTo(2);
+        assertThat(run.docPending()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("일시 실패 사이에 성공이 끼면 연속 수를 다시 센다 — 끝까지 받는다")
+    void docStageKeepsGoingWhenFailuresAreNotConsecutive() {
+        when(client.fetchDetails(eq(ApplyhomeKind.APT), any())).thenReturn(List.of(detail("1", "01", "01", "하나"),
+                detail("2", "01", "01", "둘"), detail("3", "01", "01", "셋"), detail("4", "01", "01", "넷"), detail("5", "01", "01", "다섯")));
+        NoticeDoc ok = NoticeDoc.builder().status("OK").rewinYears(0).build();
+        NoticeDoc bad = NoticeDoc.failed("HTTP_ERR");
+        when(docClient.fetch(anyString(), anyString())).thenReturn(bad, bad, ok, bad, bad);
+        service.run(running(), SINCE);
+        verify(docClient, times(5)).fetch(anyString(), anyString());
     }
 
     @Test

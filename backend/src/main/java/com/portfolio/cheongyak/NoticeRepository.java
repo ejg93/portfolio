@@ -73,6 +73,9 @@ public class NoticeRepository {
     // 판정 대상: APT 민영·국민(분양전환 임대 제외) + 무순위(04). 공고문·결과·지오코딩·시세는 이것만 본다
     private static final String JUDGE_TARGET = judgeTarget("");
     private static final String CAPITAL = "area_nm IN ('서울', '경기', '인천')";
+    // 공고문을 안 받았거나 일시 실패로 끝난 공고. NoticeDoc.isTransient 와 같은 집합이다
+    private static final String DOC_PENDING =
+            "(doc_status IS NULL OR doc_status IN ('HTTP_ERR', 'HTTP_429') OR doc_status LIKE 'HTTP!_5%' ESCAPE '!')";
 
     private final JdbcClient jdbc;
 
@@ -182,15 +185,16 @@ public class NoticeRepository {
         return out;
     }
 
-    /** 공고문을 아직 안 받은 판정 대상. 공고일 최신순 */
+    /** 공고문을 받아야 하는 판정 대상. 안 받은 공고가 먼저(공고일 최신순)고, 일시 실패는 오래 전에 시도한 것부터다 */
     public List<Notice> judgeTargetsWithoutDoc(int limit) {
-        return jdbc.sql("SELECT * FROM cheongyak_notice WHERE doc_status IS NULL AND " + JUDGE_TARGET
-                        + " ORDER BY rcrit_pblanc_de DESC, house_manage_no DESC LIMIT :limit")
+        return jdbc.sql("SELECT * FROM cheongyak_notice WHERE " + DOC_PENDING + " AND " + JUDGE_TARGET
+                        + " ORDER BY CASE WHEN doc_status IS NULL THEN 0 ELSE 1 END, doc_fetched_at,"
+                        + " rcrit_pblanc_de DESC, house_manage_no DESC LIMIT :limit")
                 .param("limit", limit).query(Notice.class).list();
     }
 
     public int countJudgeTargetsWithoutDoc() {
-        return jdbc.sql("SELECT COUNT(*) FROM cheongyak_notice WHERE doc_status IS NULL AND " + JUDGE_TARGET)
+        return jdbc.sql("SELECT COUNT(*) FROM cheongyak_notice WHERE " + DOC_PENDING + " AND " + JUDGE_TARGET)
                 .query(Integer.class).single();
     }
 

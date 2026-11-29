@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -158,5 +159,15 @@ class CheongyakControllerTest {
         when(service.runs(anyInt())).thenThrow(new DataAccessResourceFailureException("down"));
         mvc.perform(get("/api/cheongyak/runs")).andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("DB_UNAVAILABLE"));
+    }
+
+    @Test
+    @DisplayName("판정 요청 본문이 256KB 를 넘으면 413 — 파싱하지 않는다")
+    void judgeRejectsHugeBody() throws Exception {
+        String body = "{\"pad\":\"" + "a".repeat(300 * 1024) + "\"}";
+        mvc.perform(post("/api/cheongyak/judge").contentType("application/json").content(body))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
+        verifyNoInteractions(service);
     }
 }

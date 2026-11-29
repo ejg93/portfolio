@@ -9,9 +9,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 // 컨트롤러 테스트는 서비스를 가짜로 바꾼다. 여기서는 그 반대로 서비스를 진짜로 돌리고
@@ -223,5 +228,101 @@ class YoutubeServiceTest {
 
     private long commentThreadCalls() {
         return stub.requests().stream().filter(r -> r.startsWith("/commentThreads")).count();
+    }
+
+    private void oneComment() {
+        videoTitle("영상");
+        stub.on("/commentThreads", q -> new Object[]{200, """
+                {"pageInfo":{"totalResults":1},"items":[
+                 {"id":"c1","snippet":{"totalReplyCount":0,"topLevelComment":{"snippet":
+                  {"authorDisplayName":"하나","textDisplay":"글","likeCount":0,
+                   "publishedAt":"2026-01-01","updatedAt":"2026-01-01"}}}}]}"""});
+    }
+
+    private AtomicReference<Instant> fixedClock() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-11-29T00:00:00Z"));
+        ReflectionTestUtils.setField(service, "clock", (InstantSource) now::get);
+        return now;
+    }
+
+    @Test
+    @DisplayName("같은 영상은 10분 동안 유튜브를 다시 안 부른다")
+    void sameVideoIsCached() throws Exception {
+        oneComment();
+        AtomicReference<Instant> now = fixedClock();
+
+        service.fetchComments("vid");
+        int once = stub.requests().size();
+        ObjectNode again = service.fetchComments("vid");
+        assertThat(stub.requests()).hasSize(once);
+        assertThat(again.path("comments")).hasSize(1);
+
+        now.set(now.get().plus(Duration.ofMinutes(10)).plusSeconds(1));
+        service.fetchComments("vid");
+        assertThat(stub.requests()).hasSize(once * 2);
+    }
+
+    @Test
+    @DisplayName("캐시는 영상 20개까지 — 넘으면 가장 오래 안 쓴 것을 버린다")
+    void cacheKeepsTwentyVideos() throws Exception {
+        oneComment();
+        fixedClock();
+        for (int i = 0; i <= 20; i++) {
+            service.fetchComments("vid" + i);
+        }
+        int before = stub.requests().size();
+        service.fetchComments("vid20");
+        assertThat(stub.requests()).hasSize(before);
+        service.fetchComments("vid0");
+        assertThat(stub.requests().size()).isGreaterThan(before);
+    }
+
+    @Test
+    @DisplayName("실패한 수집은 캐시에 안 남는다")
+    void failureIsNotCached() throws Exception {
+        videoTitle("영상");
+        AtomicInteger calls = new AtomicInteger();
+        stub.on("/commentThreads", q -> calls.incrementAndGet() == 1
+                ? new Object[]{403, errorBody("quotaExceeded")}
+                : new Object[]{200, "{\"pageInfo\":{\"totalResults\":0},\"items\":[]}"});
+        fixedClock();
+
+        assertThatThrownBy(() -> service.fetchComments("vid")).isInstanceOf(UpstreamException.class);
+        assertThat(service.fetchComments("vid").path("comments")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("유튜브 호출은 한 시간에 300번까지 — 넘으면 429 RATE_LIMITED 이고 안 부른다")
+    void hourlyBudget() throws Exception {
+        stub.on("/comments", q -> new Object[]{200, "{\"items\":[]}"});
+        AtomicReference<Instant> now = fixedClock();
+        for (int i = 0; i < 300; i++) {
+            service.fetchReplies("c" + i);
+        }
+
+        assertThatThrownBy(() -> service.fetchReplies("over"))
+                .isInstanceOfSatisfying(UpstreamException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                    assertThat(e.getCode()).isEqualTo("RATE_LIMITED");
+                });
+        assertThat(stub.requests()).hasSize(300);
+
+        now.set(now.get().plus(Duration.ofHours(1)));
+        service.fetchReplies("after");
+        assertThat(stub.requests()).hasSize(301);
+    }
+
+    @Test
+    @DisplayName("한도에 걸린 댓글 수집은 빈 제목으로 넘어가지 않고 429 다")
+    void budgetStopsComments() {
+        oneComment();
+        stub.on("/comments", q -> new Object[]{200, "{\"items\":[]}"});
+        fixedClock();
+        for (int i = 0; i < 300; i++) {
+            assertThatCode(() -> service.fetchReplies("c")).doesNotThrowAnyException();
+        }
+        assertThatThrownBy(() -> service.fetchComments("vid"))
+                .isInstanceOfSatisfying(UpstreamException.class, e -> assertThat(e.getCode()).isEqualTo("RATE_LIMITED"));
+        assertThat(stub.requests()).hasSize(300);
     }
 }

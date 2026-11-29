@@ -67,6 +67,8 @@ public class NoticeDocClient {
     private Pattern allowedHost = Pattern.compile("(?:[a-z0-9-]+\\.)*applyhome\\.co\\.kr");
     // 공고문 PDF 는 수 MB 다. 이를 크게 넘는 응답은 메모리를 지키려고 읽지 않는다. 테스트가 줄인다
     private int maxBytes = 30 * 1024 * 1024;
+    // 헤더부터 본문 끝까지의 상한. 테스트가 줄인다
+    private Duration bodyTimeout = READ_TIMEOUT;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
 
@@ -94,6 +96,8 @@ public class NoticeDocClient {
             }
             byte[] chosen = null;
             boolean tooBig = false;
+            // 첨부 서버가 잠깐 막힌 것이면 「PDF 없음」 으로 굳히지 않고 그 상태로 돌려 다음 실행이 다시 받게 한다
+            String transientStatus = null;
             for (String link : links) {
                 Fetched att;
                 try {
@@ -104,6 +108,9 @@ public class NoticeDocClient {
                     continue;
                 }
                 if (att.status() != 200 || !isPdf(att.body())) {
+                    if (transientStatus == null && NoticeDoc.isTransient("HTTP_" + att.status())) {
+                        transientStatus = "HTTP_" + att.status();
+                    }
                     continue;
                 }
                 boolean notice = filename(att.headers()).contains("모집공고");
@@ -115,6 +122,9 @@ public class NoticeDocClient {
                 }
             }
             if (chosen == null) {
+                if (transientStatus != null) {
+                    return new Download(transientStatus, null);
+                }
                 return new Download(tooBig ? NoticeDoc.TOO_BIG : "NO_PDF", null);
             }
             try (PDDocument doc = Loader.loadPDF(chosen)) {
@@ -132,10 +142,10 @@ public class NoticeDocClient {
             return new Download(NoticeDoc.TOO_BIG, null);
         } catch (IOException e) {
             log.warn("청약홈 공고문 요청 실패 - {}", e.getClass().getSimpleName());
-            return new Download("HTTP_ERR", null);
+            return new Download(NoticeDoc.HTTP_ERR, null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Download("HTTP_ERR", null);
+            return new Download(NoticeDoc.HTTP_ERR, null);
         }
     }
 
@@ -154,7 +164,7 @@ public class NoticeDocClient {
                     uri = uri.resolve(location.get());
                     continue;
                 }
-                return new Fetched(res.statusCode(), res.headers(), read(in));
+                return new Fetched(res.statusCode(), res.headers(), TimedHttp.readWithin(in, bodyTimeout, this::read));
             }
         }
     }

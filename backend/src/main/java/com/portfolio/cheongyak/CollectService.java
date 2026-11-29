@@ -48,6 +48,8 @@ public class CollectService {
     private static final int RESULT_GRACE_DAYS = 14;
     // 결과 받기가 이만큼 연달아 실패하면 개별 공고 문제가 아니라 장애로 보고 단계를 끝낸다
     private static final int RESULT_FAIL_STREAK = 3;
+    // 공고문 받기가 이만큼 연달아 일시 실패하면 청약홈 장애로 보고 단계를 끝낸다
+    private static final int DOC_FAIL_STREAK = 3;
     // 이보다 오래된 공고의 결과는 받지 않는다
     private static final int RESULT_WINDOW_DAYS = 365;
     // 접수가 끝난 지 이 안인 공고까지 시세를 본다
@@ -146,7 +148,14 @@ public class CollectService {
                         types = NoticeMapper.toHouseTypes(kind, n, client.fetchHouseTypes(kind, n.pblancNo()));
                         pause(GAP_ODCLOUD_MS);
                     }
-                    int r = repo.saveNoticeWithTypes(n, change, types);
+                    int r;
+                    try {
+                        r = repo.saveNoticeWithTypes(n, change, types);
+                    } catch (DataIntegrityViolationException e) {
+                        // 컬럼에 안 들어가는 공고 하나가 수집 전체를 FAIL 로 만들면 그 공고가 있는 동안 매 실행이 FAIL 이다
+                        log.warn("수집 {} 공고 저장 실패 {}:{} — {}", id, n.houseManageNo(), n.pblancNo(), e.getClass().getSimpleName());
+                        continue;
+                    }
                     fetched++;
                     inserted += r == 1 ? 1 : 0;
                     updated += r == 2 ? 1 : 0;
@@ -164,6 +173,7 @@ public class CollectService {
 
         int docFetched = 0;
         int docOk = 0;
+        int docFailStreak = 0;
         try {
             for (Notice n : repo.judgeTargetsWithoutDoc(docBatch)) {
                 NoticeDoc doc;
@@ -173,7 +183,7 @@ public class CollectService {
                     log.warn("수집 {} 공고문 받기 실패 {}:{} — {}", id, n.houseManageNo(), n.pblancNo(), e.getClass().getSimpleName());
                     doc = NoticeDoc.failed(NoticeDoc.FETCH_ERR);
                 }
-                // 종료 중이면 남은 공고가 전부 HTTP_ERR 로 굳는다. 표시하지 않고 다음 실행에 넘긴다
+                // 종료 중이면 남은 공고가 전부 HTTP_ERR 로 찍혀 재시도 줄 뒤로 밀린다. 표시하지 않고 다음 실행에 넘긴다
                 if (Thread.currentThread().isInterrupted()) {
                     break;
                 }
@@ -188,6 +198,11 @@ public class CollectService {
                 }
                 docFetched++;
                 docOk += NoticeDoc.OK.equals(doc.status()) ? 1 : 0;
+                docFailStreak = NoticeDoc.isTransient(doc.status()) ? docFailStreak + 1 : 0;
+                if (docFailStreak >= DOC_FAIL_STREAK) {
+                    log.warn("수집 {} 공고문 {}건 연속 일시 실패 — 단계 중단", id, docFailStreak);
+                    break;
+                }
             }
         } catch (RuntimeException e) {
             log.warn("수집 {} 공고문 단계 중단 — {}", id, e.getClass().getSimpleName());
@@ -209,7 +224,7 @@ public class CollectService {
         return repo.findRun(id).orElseThrow();
     }
 
-    /** 당첨 발표가 지난 공고의 경쟁률·당첨가점. 발표 뒤 RESULT_GRACE_DAYS 안에 비어 있으면 다음 실행에 다시 본다 */
+    /** 당첨 발표가 지난 공고의 경쟁률·당첨가점. 발표 뒤 RESULT_GRACE_DAYS 안에 비어 있거나 APT 가점이 아직 없으면 다음 실행에 다시 본다 */
     private void results(long id, LocalDate today, CollectRun.CollectRunBuilder b) {
         LocalDate since = today.minusDays(RESULT_WINDOW_DAYS);
         int fetched = 0;
@@ -246,11 +261,18 @@ public class CollectService {
                 }
                 failStreak = 0;
                 fetched++;
+                boolean scored = scores.stream().anyMatch(s -> s.minScore() != null || s.maxScore() != null);
+                boolean inGrace = !n.przwnerDe().plusDays(RESULT_GRACE_DAYS).isBefore(today);
                 try {
-                    if (!cmpet.isEmpty() || !scores.isEmpty()) {
+                    if (apt && !scored && inGrace) {
+                        // 가점은 발표 며칠 뒤에 올라온다. 경쟁률은 보이게 저장하고 상태는 비워 다음 실행이 다시 받는다
+                        if (!cmpet.isEmpty() || !scores.isEmpty()) {
+                            repo.replaceResults(hmn, pno, cmpet, scores, null);
+                        }
+                    } else if (!cmpet.isEmpty() || !scores.isEmpty()) {
                         repo.replaceResults(hmn, pno, cmpet, scores, RESULT_OK);
                         ok++;
-                    } else if (n.przwnerDe().plusDays(RESULT_GRACE_DAYS).isBefore(today)) {
+                    } else if (!inGrace) {
                         repo.replaceResults(hmn, pno, cmpet, scores, RESULT_NONE);
                     }
                 } catch (DataIntegrityViolationException e) {

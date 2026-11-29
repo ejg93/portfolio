@@ -43,6 +43,10 @@ class CollectStagesTest {
     private static final JsonNode CMPET = node("{\"HOUSE_TY\":\"084A\",\"RESIDE_SENM\":\"해당지역\",\"SUBSCRPT_RANK_CODE\":1,"
             + "\"SUPLY_HSHLDCO\":10,\"REQ_CNT\":\"120\",\"CMPET_RATE\":\"12.00\"}");
     private static final JsonNode SCORE = node("{\"HOUSE_TY\":\"084A\",\"RESIDE_SENM\":\"해당지역\",\"LWET_SCORE\":\"52\"}");
+    private static final JsonNode SCORE_DASH = node("{\"HOUSE_TY\":\"084A\",\"RESIDE_SENM\":\"해당지역\","
+            + "\"TOP_SCORE\":\"-\",\"LWET_SCORE\":\"-\",\"AVRG_SCORE\":\"-\"}");
+    private static final JsonNode SCORE_FULL = node("{\"HOUSE_TY\":\"084A\",\"RESIDE_SENM\":\"해당지역\","
+            + "\"TOP_SCORE\":\"65\",\"LWET_SCORE\":\"46\",\"AVRG_SCORE\":\"55.37\"}");
 
     @Autowired
     private CollectService service;
@@ -128,6 +132,51 @@ class CollectStagesTest {
         assertThat(repo.findNotice("A1", "A1").orElseThrow().resultStatus()).isNull();
         assertThat(repo.findNotice("A2", "A2").orElseThrow().resultStatus()).isEqualTo("NONE");
         assertThat(r).extracting(CollectRun::resultFetched, CollectRun::resultOk, CollectRun::resultPending).containsExactly(2, 0, 1);
+    }
+
+    @Test
+    @DisplayName("가점이 아직 「-」 인 APT 는 발표 14일 안에 닫지 않는다 — 경쟁률은 저장하고, 가점이 오르면 OK")
+    void aptWithoutScoresStaysOpenInGrace() {
+        announced(Fixtures.apt("A1"), 3);
+        when(client.fetchCmpet(any(), anyString(), anyString())).thenReturn(List.of(CMPET));
+        when(client.fetchScores(anyString(), anyString())).thenReturn(List.of(SCORE_DASH));
+
+        CollectRun first = run();
+
+        Notice a1 = repo.findNotice("A1", "A1").orElseThrow();
+        assertThat(a1.resultStatus()).isNull();
+        assertThat(repo.findCmpet(List.of(a1)).get(a1.key())).hasSize(1);
+        assertThat(first).extracting(CollectRun::resultOk, CollectRun::resultPending).containsExactly(0, 1);
+
+        when(client.fetchScores(anyString(), anyString())).thenReturn(List.of(SCORE_FULL));
+        CollectRun second = run();
+
+        assertThat(repo.findNotice("A1", "A1").orElseThrow().resultStatus()).isEqualTo("OK");
+        assertThat(repo.findScores(List.of(a1)).get(a1.key())).extracting(ScoreRow::maxScore).containsExactly(65);
+        assertThat(second).extracting(CollectRun::resultOk, CollectRun::resultPending).containsExactly(1, 0);
+    }
+
+    @Test
+    @DisplayName("가점 없는 APT 도 발표 14일이 지나면 OK 로 닫는다 — 가점제가 없는 주택은 끝까지 「-」 다")
+    void aptWithoutScoresClosesAfterGrace() {
+        announced(Fixtures.apt("A1"), 20);
+        when(client.fetchCmpet(any(), anyString(), anyString())).thenReturn(List.of(CMPET));
+        when(client.fetchScores(anyString(), anyString())).thenReturn(List.of(SCORE_DASH));
+
+        run();
+
+        assertThat(repo.findNotice("A1", "A1").orElseThrow().resultStatus()).isEqualTo("OK");
+    }
+
+    @Test
+    @DisplayName("무순위는 경쟁률만으로 닫는다 — 가점이 없는 종류다")
+    void remndrClosesWithCmpetOnly() {
+        announced(Fixtures.remndr("R1"), 3);
+        when(client.fetchCmpet(any(), anyString(), anyString())).thenReturn(List.of(CMPET));
+
+        run();
+
+        assertThat(repo.findNotice("R1", "R1").orElseThrow().resultStatus()).isEqualTo("OK");
     }
 
     @Test

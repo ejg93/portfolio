@@ -54,6 +54,8 @@ public class RtmsClient {
     private String baseUrl;
 
     private final ObjectMapper mapper = new ObjectMapper();
+    // 헤더부터 본문 끝까지의 상한. 테스트가 줄인다
+    private Duration bodyTimeout = READ_TIMEOUT;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
 
     /** 받은 거래와 그 달을 받는 데 쓴 호출 수 */
@@ -88,7 +90,7 @@ public class RtmsClient {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(READ_TIMEOUT).GET().build();
         HttpResponse<String> res;
         try {
-            res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            res = TimedHttp.send(httpClient, req, HttpResponse.BodyHandlers.ofString(), bodyTimeout);
         } catch (IOException e) {
             log.warn("실거래 API {} {} 연결 실패 - {}", lawdCd, dealYmd, e.getClass().getSimpleName());
             throw rtmsError("연결 실패");

@@ -29,8 +29,15 @@ public record NoticeDoc(
     public static final String BAD_URL = "BAD_URL";
     /** 받는 도중 예상 못 한 예외 */
     public static final String FETCH_ERR = "FETCH_ERR";
+    /** 연결·읽기 실패. 상대 사정이라 다음 실행에 다시 받는다 */
+    public static final String HTTP_ERR = "HTTP_ERR";
     /** 응답이 크기 상한을 넘어 읽지 않음 */
     public static final String TOO_BIG = "TOO_BIG";
+
+    /** 다시 받으면 될 수 있는 실패인가 — 연결 실패·429·5xx. NoticeRepository 의 DOC_PENDING 과 같은 집합이다 */
+    public static boolean isTransient(String status) {
+        return status != null && (status.equals(HTTP_ERR) || status.equals("HTTP_429") || status.startsWith("HTTP_5"));
+    }
 
     /** 첨부를 못 받았거나 못 읽은 경우. 값 없이 사유만 남긴다 */
     public static NoticeDoc failed(String status) {

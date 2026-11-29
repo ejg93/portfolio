@@ -14,6 +14,8 @@ com/portfolio/
 
 외부 API 호출은 전부 `service/`에서 한다. 컨트롤러는 요청 검증과 응답 변환만 맡는다. CORS 설정은 `WebConfig.java`에 있다.
 
+요청 본문은 `BodyLimitFilter.java` 가 256KB 에서 끊는다 — 길이를 밝히면 413, 안 밝히면 읽는 중에 끊겨 400. multipart 는 415.
+
 ## 엔드포인트
 
 | API | 담당 클래스 | 외부 의존 |

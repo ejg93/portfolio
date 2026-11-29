@@ -169,6 +169,14 @@ class JudgeTest {
         }
 
         @Test
+        @DisplayName("서울·경기 공고 — 서울·경기 거주는 신청 가능, 인천 거주는 불가")
+        void multiSido() {
+            assertThat(judge("서울·경기", seoul().build()).status()).isEqualTo(Judgement.RANK1);
+            assertThat(judge("서울·경기", gyeonggi().build()).status()).isEqualTo(Judgement.RANK1);
+            assertThat(judge("서울·경기", seoul().residenceSido("인천").build()).status()).isEqualTo(Judgement.INELIGIBLE);
+        }
+
+        @Test
         @DisplayName("유주택 → 신청 불가")
         void ownsHouse() {
             assertThat(judge("전국", seoul().householdHomeless(false).householdHouseCount(1).build()).status())
