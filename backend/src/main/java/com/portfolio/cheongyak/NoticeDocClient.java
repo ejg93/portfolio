@@ -132,10 +132,10 @@ public class NoticeDocClient {
             return new Download(NoticeDoc.TOO_BIG, null);
         } catch (IOException e) {
             log.warn("청약홈 공고문 요청 실패 - {}", e.getClass().getSimpleName());
-            return new Download("HTTP_ERR", null);
+            return new Download(NoticeDoc.HTTP_ERR, null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Download("HTTP_ERR", null);
+            return new Download(NoticeDoc.HTTP_ERR, null);
         }
     }
 

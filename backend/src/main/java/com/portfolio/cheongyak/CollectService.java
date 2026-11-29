@@ -48,6 +48,8 @@ public class CollectService {
     private static final int RESULT_GRACE_DAYS = 14;
     // 결과 받기가 이만큼 연달아 실패하면 개별 공고 문제가 아니라 장애로 보고 단계를 끝낸다
     private static final int RESULT_FAIL_STREAK = 3;
+    // 공고문 받기가 이만큼 연달아 일시 실패하면 청약홈 장애로 보고 단계를 끝낸다
+    private static final int DOC_FAIL_STREAK = 3;
     // 이보다 오래된 공고의 결과는 받지 않는다
     private static final int RESULT_WINDOW_DAYS = 365;
     // 접수가 끝난 지 이 안인 공고까지 시세를 본다
@@ -171,6 +173,7 @@ public class CollectService {
 
         int docFetched = 0;
         int docOk = 0;
+        int docFailStreak = 0;
         try {
             for (Notice n : repo.judgeTargetsWithoutDoc(docBatch)) {
                 NoticeDoc doc;
@@ -180,7 +183,7 @@ public class CollectService {
                     log.warn("수집 {} 공고문 받기 실패 {}:{} — {}", id, n.houseManageNo(), n.pblancNo(), e.getClass().getSimpleName());
                     doc = NoticeDoc.failed(NoticeDoc.FETCH_ERR);
                 }
-                // 종료 중이면 남은 공고가 전부 HTTP_ERR 로 굳는다. 표시하지 않고 다음 실행에 넘긴다
+                // 종료 중이면 남은 공고가 전부 HTTP_ERR 로 찍혀 재시도 줄 뒤로 밀린다. 표시하지 않고 다음 실행에 넘긴다
                 if (Thread.currentThread().isInterrupted()) {
                     break;
                 }
@@ -195,6 +198,11 @@ public class CollectService {
                 }
                 docFetched++;
                 docOk += NoticeDoc.OK.equals(doc.status()) ? 1 : 0;
+                docFailStreak = NoticeDoc.isTransient(doc.status()) ? docFailStreak + 1 : 0;
+                if (docFailStreak >= DOC_FAIL_STREAK) {
+                    log.warn("수집 {} 공고문 {}건 연속 일시 실패 — 단계 중단", id, docFailStreak);
+                    break;
+                }
             }
         } catch (RuntimeException e) {
             log.warn("수집 {} 공고문 단계 중단 — {}", id, e.getClass().getSimpleName());

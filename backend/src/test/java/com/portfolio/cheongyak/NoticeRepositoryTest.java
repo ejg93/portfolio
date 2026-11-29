@@ -145,6 +145,20 @@ class NoticeRepositoryTest {
     }
 
     @Test
+    @DisplayName("공고문 받을 대상 — 안 받은 공고 먼저, 일시 실패는 오래 전에 시도한 것부터. 굳은 실패는 뺀다")
+    void docTargetsRetryTransient() {
+        String[][] rows = {{"N1", null, null}, {"N2", "HTTP_ERR", "2026-11-01 10:00:00"}, {"N3", "HTTP_503", "2026-11-02 10:00:00"},
+            {"N4", "NO_LINK", "2026-10-01 10:00:00"}, {"N5", "HTTP_404", "2026-10-01 10:00:00"}, {"N6", "HTTP_429", "2026-11-03 10:00:00"}};
+        for (String[] r : rows) {
+            repo.upsertNotice(Fixtures.apt(r[0]).build());
+            jdbc.sql("UPDATE cheongyak_notice SET doc_status = :s, doc_fetched_at = :t WHERE house_manage_no = :h")
+                    .param("s", r[1]).param("t", r[2] == null ? null : java.sql.Timestamp.valueOf(r[2])).param("h", r[0]).update();
+        }
+        assertThat(repo.judgeTargetsWithoutDoc(10)).extracting(Notice::houseManageNo).containsExactly("N1", "N2", "N3", "N6");
+        assertThat(repo.countJudgeTargetsWithoutDoc()).isEqualTo(4);
+    }
+
+    @Test
     @DisplayName("수집 이력 — 넣고 닫고 최신순으로 꺼낸다, 마지막 성공의 since 를 돌려준다")
     void runs() {
         long a = repo.insertRun(CollectRun.builder().startedAt(NoticeRepository.now()).status(CollectRun.RUNNING)
