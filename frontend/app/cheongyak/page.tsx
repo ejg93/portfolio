@@ -107,14 +107,24 @@ function representative(types: HouseTypeView[]) {
 
 const areaOf = (houseTy: string | null) => (houseTy ? parseFloat(houseTy) : NaN)
 
-/** 주택형 이름이 API 마다 조금 달라(084.9700A · 084A) 앞 전용면적 숫자로도 맞춘다 */
-function sameType(a: string | null, b: string | null) {
-  if (!a || !b) return false
-  return a === b || Math.floor(areaOf(a)) === Math.floor(areaOf(b))
+const suffixOf = (houseTy: string) => (houseTy.match(/[A-Za-z]*$/)?.[0] ?? '').toUpperCase()
+
+/**
+ * 주택형 이름이 API 마다 조금 달라(084.9700A · 084A) 이름이 같은 줄을 먼저 찾는다.
+ * 없으면 전용면적 정수부와 끝 글자가 둘 다 같은 줄 — 한 공고에 084.9443A·084.9210B 가 같이 온다.
+ * 그것도 없으면 정수부만 같은 줄이 하나뿐일 때 그 줄
+ */
+function pickType<T extends { houseTy: string | null }>(rows: T[], houseTy: string | null, ok: (r: T) => boolean): T | undefined {
+  if (!houseTy) return undefined
+  const cands = rows.filter((r) => r.houseTy && ok(r))
+  const sameArea = cands.filter((r) => Math.floor(areaOf(r.houseTy)) === Math.floor(areaOf(houseTy)))
+  return cands.find((r) => r.houseTy === houseTy)
+    ?? sameArea.find((r) => suffixOf(r.houseTy!) === suffixOf(houseTy))
+    ?? (sameArea.length === 1 ? sameArea[0] : undefined)
 }
 
 function rateOf(t: HouseTypeView, rows: Cmpet[]) {
-  const r = rows.find((c) => sameType(c.houseTy, t.houseTy) && (c.rankCode === 0 || (c.rankCode === 1 && c.resideNm.startsWith('해당'))))
+  const r = pickType(rows, t.houseTy, (c) => c.rankCode === 0 || (c.rankCode === 1 && c.resideNm.startsWith('해당')))
   return !r ? '—' : r.cmpetRate != null ? `${r.cmpetRate}:1` : shortfall(r.cmpetText) ?? '—'
 }
 
@@ -125,7 +135,7 @@ function shortfall(text: string | null) {
 }
 
 function minScoreOf(t: HouseTypeView, rows: Score[]) {
-  return rows.find((c) => sameType(c.houseTy, t.houseTy) && c.resideNm.startsWith('해당'))?.minScore ?? '—'
+  return pickType(rows, t.houseTy, (c) => c.resideNm.startsWith('해당'))?.minScore ?? '—'
 }
 
 function docTags(n: NoticeView) {
