@@ -183,7 +183,8 @@ export function judgeResponse(req: JudgeRequestBody): JudgeBody {
 }
 
 // ── 라우팅
-// 화면(localhost:3100)과 API(SPRING, 기본 localhost:8080)는 오리진이 달라 응답에 CORS 머리가 있어야 fetch 가 읽는다.
+// 화면(localhost:3100)과 API(SPRING, 기본 localhost:8080)는 오리진이 달라
+// 응답에 CORS 머리가 있어야 fetch 가 읽는다.
 // 화면 fetch 는 credentials 를 안 실으니 '*' 로 된다
 const CORS = {
   'access-control-allow-origin': '*',

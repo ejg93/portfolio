@@ -141,7 +141,7 @@ test('S6 빈 목록이면 빈 상태가 보인다', async ({ page }) => {
   await expect(cards(page)).toHaveCount(0)
 })
 
-test('S6b 칩으로 비어도 같은 빈 상태 문구다', async ({ page }) => {
+test('S6b 칩으로 목록이 비면 빈 상태 문구가 보인다', async ({ page }) => {
   await mockCheongyak(page)
   await openPage(page)
   await chip(page, '종류', '기타').click()
@@ -186,6 +186,7 @@ test('S9 슬롯을 옮기면 그 슬롯의 조건으로 바뀐다', async ({ pag
   const mock = await mockCheongyak(page)
   await openPage(page)
   await page.selectOption('#c-sido', '부산')
+  await expect.poll(() => mock.judgeBodies.at(-1)?.applicant.residenceSido).toBe('부산')
   await page.locator('#slot-name').fill('하나')
   await page.getByRole('button', { name: /^SLOT 2/ }).click()
   await expect(page.getByRole('button', { name: /^SLOT 2/ })).toHaveAttribute('aria-pressed', 'true')
@@ -333,7 +334,7 @@ test('S17b /runs·/rules 가 503 이면 이력은 에러, 규칙 표는 머리�
 test('S18 늦게 온 앞 판정 응답이 새 판정을 덮지 않는다', async ({ page }) => {
   const first = gate()
   let calls = 0
-  await mockCheongyak(page, {
+  const mock = await mockCheongyak(page, {
     judge: async (route) => {
       const body = route.request().postDataJSON() as JudgeRequestBody
       if (calls++ === 0) {
@@ -346,7 +347,7 @@ test('S18 늦게 온 앞 판정 응답이 새 판정을 덮지 않는다', async
   })
   await page.goto('/cheongyak', { waitUntil: 'domcontentloaded' })
   await expect(countLine(page)).toContainText('판정 중')
-  await page.waitForTimeout(400) // 첫 판정 요청이 나간 뒤에 조건을 바꾼다
+  await expect.poll(() => mock.judgeBodies.length).toBe(1) // 첫 판정 요청이 처리기에 닿은 뒤에 조건을 바꾼다
   await page.locator('#c-acct').fill('120')
   await expect(countLine(page)).not.toContainText('판정 중')
   first.release()
