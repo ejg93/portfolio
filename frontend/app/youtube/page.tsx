@@ -191,7 +191,8 @@ export default function YoutubePage() {
   const minVal = minLike !== '' ? parseInt(minLike) : 0
   const maxVal = maxLike !== '' ? parseInt(maxLike) : Infinity
 
-  const fromTs = dateFrom ? new Date(dateFrom).getTime() : 0
+  // 날짜만 준 문자열은 UTC 자정으로 읽혀 끝 날짜(로컬)와 기준이 갈린다. 둘 다 로컬로 읽는다
+  const fromTs = dateFrom ? new Date(dateFrom + 'T00:00:00').getTime() : 0
   const toTs   = dateTo   ? new Date(dateTo + 'T23:59:59').getTime() : Infinity
 
   const filtered = comments
@@ -466,7 +467,7 @@ export default function YoutubePage() {
                   lineHeight: 1.8, margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
                 }}>
                   {keyword
-                    ? c.text.split(new RegExp(`(${keyword})`, 'gi')).map((part, j) =>
+                    ? c.text.split(new RegExp(`(${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')).map((part, j) =>
                         part.toLowerCase() === keyword.toLowerCase()
                           ? <mark key={j} style={{ background: 'rgba(255,212,0,0.3)', color: 'var(--text)', borderRadius: '2px' }}>{part}</mark>
                           : part
