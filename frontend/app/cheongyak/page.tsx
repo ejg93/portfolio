@@ -311,8 +311,9 @@ export default function CheongyakPage() {
       const best = visible.reduce<Judgement | undefined>((m, j) => (!m || RANK[j.status] > RANK[m.status] ? j : m), undefined)
       const begin = best?.receipt.rank1Begin ?? n.rceptBgnde ?? n.rnk1CrspBgnde
       // 2순위 판정이면 1순위 마감 뒤에도 2순위로 넣을 수 있다. 공고 전체 접수 종료일(2순위 마지막 날)로 잰다
-      const end = (best?.status === 'RANK2' ? n.rceptEndde ?? best.receipt.rank1End : best?.receipt.rank1End ?? n.rceptEndde) ?? begin
-      return { n, types, judgeOf, best, begin, end, hasCheck: visible.some((j) => j.hasCheck) }
+      const rank1End = best?.receipt.rank1End ?? n.rceptEndde ?? begin
+      const end = (best?.status === 'RANK2' ? n.rceptEndde ?? best.receipt.rank1End : rank1End) ?? begin
+      return { n, types, judgeOf, best, begin, end, rank1End, hasCheck: visible.some((j) => j.hasCheck) }
     })
     .filter((r) => filters.size === 'all' || r.types.length > 0)
   const shown = rows
@@ -485,7 +486,7 @@ export default function CheongyakPage() {
             조건에 맞는 공고가 없다. 검색 조건을 넓혀 본다
           </div>
         )}
-        {shown.map(({ n, types, judgeOf, best, begin, end, hasCheck }) => {
+        {shown.map(({ n, types, judgeOf, best, begin, end, rank1End, hasCheck }) => {
           const k = key(n.houseManageNo, n.pblancNo)
           const isOpen = open.has(k)
           const rowTypes = types.length ? types : []
@@ -538,7 +539,7 @@ export default function CheongyakPage() {
                 </span>
                 <span style={{ ...S.mono, fontSize: '12px', textAlign: 'right', marginLeft: 'auto' }}>
                   <span style={{ display: 'block', fontWeight: 600, color: state === '마감' ? 'var(--muted)' : state === '접수 중' ? 'var(--accent)' : 'var(--accent3)' }}>{state}</span>
-                  {n.kind === 'REMNDR' ? '접수' : `1순위 ${best?.receipt.label ?? ''}`} {begin?.slice(5)}{end && end !== begin ? `~${end.slice(5)}` : ''}
+                  {n.kind === 'REMNDR' ? '접수' : `1순위 ${best?.receipt.label ?? ''}`} {begin?.slice(5)}{rank1End && rank1End !== begin ? `~${rank1End.slice(5)}` : ''}{end && end !== rank1End ? ` · 2순위까지 ~${end.slice(5)}` : ''}
                 </span>
               </button>
               {isOpen && (
@@ -606,7 +607,7 @@ export default function CheongyakPage() {
                       )}
                     </>
                   ) : (
-                    <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '8px' }}>판정을 받는 중이다</div>
+                    <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '8px' }}>{judgeFailed ? '판정을 받지 못했다' : '판정을 받는 중이다'}</div>
                   )}
                   {n.pblancUrl && (
                     <div style={{ textAlign: 'right', marginTop: '8px', fontSize: '12px' }}>
