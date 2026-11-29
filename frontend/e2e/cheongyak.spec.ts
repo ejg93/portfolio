@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { NOW, A, mockCheongyak, fulfillJson, DEFAULT_APPLICANT, type JudgeRequestBody } from './fixtures/cheongyak'
+import { NOW, A, B, C, FROM_90, FROM_180, mockCheongyak, fulfillJson, gate, noticesResponse, judgeResponse, DEFAULT_APPLICANT, type JudgeRequestBody } from './fixtures/cheongyak'
 
 // 청약 화면 상호작용. API 는 전부 가짜 응답이라 백엔드 없이 돈다
 test.use({ timezoneId: 'Asia/Seoul' })
@@ -171,4 +171,186 @@ test('S7 #c-sido 를 경기로 바꾸면 #c-city 가 보인다', async ({ page }
   await expect(page.locator('#c-city')).toHaveCount(0)
   await expect.poll(() => mock.judgeBodies.at(-1)?.applicant.residenceSido).toBe('서울')
   expect(mock.judgeBodies.at(-1)?.applicant.residenceCity).toBeNull()
+})
+
+test('S8 첫 로드에 기본 조건과 공고 순서로 /judge 가 한 번 나간다', async ({ page }) => {
+  const mock = await mockCheongyak(page)
+  await openPage(page)
+  await page.waitForTimeout(600)
+  expect(mock.judgeBodies).toHaveLength(1)
+  expect(mock.judgeBodies[0].applicant).toEqual(DEFAULT_APPLICANT)
+  expect(mock.judgeBodies[0].notices).toEqual([B, A, C].map((n) => ({ houseManageNo: n.houseManageNo, pblancNo: n.pblancNo })))
+})
+
+test('S9 슬롯을 옮기면 그 슬롯의 조건으로 바뀐다', async ({ page }) => {
+  const mock = await mockCheongyak(page)
+  await openPage(page)
+  await page.selectOption('#c-sido', '부산')
+  await page.locator('#slot-name').fill('하나')
+  await page.getByRole('button', { name: /^SLOT 2/ }).click()
+  await expect(page.getByRole('button', { name: /^SLOT 2/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /^SLOT 1/ })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('#c-sido')).toHaveValue('서울')
+  await expect(page.locator('#slot-name')).toHaveValue('')
+  await expect(page.getByText('슬롯 2 비어 있음 — 조건을 바꾸면 여기에 저장된다')).toBeVisible()
+  await expect.poll(() => mock.judgeBodies.at(-1)?.applicant.residenceSido).toBe('서울')
+  expect(await page.evaluate(() => localStorage.getItem('cheongyak-last-slot'))).toBe('1')
+  expect((await page.evaluate(() => JSON.parse(localStorage.getItem('cheongyak-slots')!)))[1]).toBeNull()
+
+  await page.getByRole('button', { name: /^SLOT 1/ }).click()
+  await expect(page.locator('#c-sido')).toHaveValue('부산')
+  await expect(page.locator('#slot-name')).toHaveValue('하나')
+})
+
+test('S10 이 슬롯 비우기는 슬롯을 지우고 기본값으로 돌린다', async ({ page }) => {
+  await mockCheongyak(page)
+  await openPage(page)
+  await page.selectOption('#c-sido', '부산')
+  await page.getByRole('button', { name: '이 슬롯 비우기' }).click()
+  const slot1 = page.getByRole('button', { name: /^SLOT 1/ })
+  await expect(slot1).toContainText('빈 슬롯')
+  await expect(slot1).toContainText('누르면 기본값으로 시작')
+  await expect(page.getByText(/^슬롯 1 비어 있음 — /)).toBeVisible()
+  await expect(page.locator('#c-sido')).toHaveValue('서울')
+  expect((await page.evaluate(() => JSON.parse(localStorage.getItem('cheongyak-slots')!)))[0]).toBeNull()
+})
+
+test('S11 지역 칩은 목록을 다시 받고 그 목록으로 판정한다', async ({ page }) => {
+  const mock = await mockCheongyak(page)
+  await openPage(page)
+  await chip(page, '지역', '서울').click()
+  await expect(cards(page)).toHaveCount(1)
+  await expect(card(page, A.houseNm)).toBeVisible()
+  expect(mock.noticeUrls.at(-1)?.searchParams.get('area')).toBe('서울')
+  await expect.poll(() => mock.judgeBodies.at(-1)?.notices).toEqual([{ houseManageNo: A.houseManageNo, pblancNo: A.pblancNo }])
+})
+
+test('S12 공고일 칩은 from 을 바꾼다', async ({ page }) => {
+  const mock = await mockCheongyak(page)
+  await openPage(page)
+  expect(mock.noticeUrls[0].searchParams.get('from')).toBe(FROM_90)
+  await chip(page, '공고일', '180일').click()
+  await expect.poll(() => mock.noticeUrls.at(-1)?.searchParams.get('from')).toBe(FROM_180)
+})
+
+test('S13 접수 상태·NEW 를 적고 마감 포함이면 마감 공고도 보인다', async ({ page }) => {
+  await mockCheongyak(page)
+  await openPage(page)
+  await expect(card(page, A.houseNm)).toContainText('접수 D-5')
+  await expect(card(page, A.houseNm)).toContainText('1순위 해당지역 11-25')
+  await expect(card(page, B.houseNm)).toContainText('접수 중')
+  await expect(card(page, B.houseNm)).toContainText('NEW')
+  await expect(card(page, C.houseNm)).toHaveCount(0)
+
+  await chip(page, '접수', '마감 포함').click()
+  await expect(cards(page)).toHaveCount(3)
+  const first = cards(page).first()
+  await expect(first).toContainText(C.houseNm)
+  for (const t of ['신청 가능', '마감', '● 공고 확인 필요', '공고문 · 자격 인천 거주 무주택']) await expect(first).toContainText(t)
+})
+
+test('S14 전용면적 칩이 배지를 바꾼다', async ({ page }) => {
+  await mockCheongyak(page)
+  await openPage(page)
+  await chip(page, '전용면적', '60~85㎡').click()
+  const a = card(page, A.houseNm)
+  await expect(a).toContainText('2순위')
+  await expect(countLine(page)).toContainText('2건 (조건 맞는 공고 2건 중) · 1순위·신청 가능 0 · 2순위 1 · 불가 1')
+  await a.click()
+  await expect(page.getByRole('button', { name: '084.9700A' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '059.9800A' })).toHaveCount(0)
+  await expect(page.getByText(/^판정 근거 — /)).toHaveCount(0)
+})
+
+test('S15 목록·판정을 기다리는 동안 로딩과 판정 중을 보인다', async ({ page }) => {
+  const n = gate()
+  const j = gate()
+  await mockCheongyak(page, {
+    notices: async (route) => { await n.wait; await fulfillJson(route, 200, noticesResponse(new URL(route.request().url()))) },
+    judge: async (route) => { await j.wait; await fulfillJson(route, 200, judgeResponse(route.request().postDataJSON() as JudgeRequestBody)) },
+  })
+  await page.goto('/cheongyak', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByText('◌ 공고 불러오는 중...')).toBeVisible()
+  n.release()
+  await expect(page.getByText('◌ 공고 불러오는 중...')).toHaveCount(0)
+  await expect(countLine(page)).toContainText('판정 중')
+  await expect(card(page, A.houseNm)).toContainText('판정 중')
+  j.release()
+  await expect(countLine(page)).not.toContainText('판정 중')
+  await expect(card(page, A.houseNm)).toContainText('1순위 가능')
+  await expect(page.getByText('가장 최근 공고일 기준 가점')).toBeVisible()
+  await expect(page.getByText('합계 / 84')).toContainText('29')
+})
+
+test('S16 /judge 가 400 이면 에러를 적고 카드는 판정 실패로 남는다', async ({ page }) => {
+  const mock = await mockCheongyak(page, {
+    judge: (route) => {
+      const body = route.request().postDataJSON() as JudgeRequestBody
+      return body.applicant.birthDate == null
+        ? fulfillJson(route, 400, { code: 'INVALID_REQUEST', message: 'birthDate 가 없다' })
+        : fulfillJson(route, 200, judgeResponse(body))
+    },
+  })
+  await openPage(page)
+  await page.locator('#c-birth').fill('')
+  await expect(page.getByText('ERROR: birthDate 가 없다')).toBeVisible()
+  expect(mock.judgeBodies.at(-1)?.applicant.birthDate).toBeNull()
+  const a = card(page, A.houseNm)
+  await expect(a).toContainText('판정 실패')
+  await a.click()
+  await expect(page.getByText('판정을 받지 못했다')).toBeVisible()
+  await expect(cards(page)).toHaveCount(2)
+})
+
+test('S17 수집 이력과 규칙 표를 그린다', async ({ page }) => {
+  await mockCheongyak(page)
+  await openPage(page)
+  await expect(page.getByRole('heading', { name: '④ 수집 이력 — 마지막 성공 4시간 전' })).toBeVisible()
+  await expect(page.getByRole('row', { name: /11-20 06:00/ })).toContainText('OK')
+  const failed = page.getByRole('row', { name: /11-19 18:17/ })
+  await expect(failed).toContainText('FAIL')
+  await expect(failed).toContainText('e2e 가짜 실패')
+  const summary = page.locator('summary', { hasText: '⑤ 규칙 표' })
+  await expect(summary).toContainText('⑤ 규칙 표 — e2e 규칙판')
+  await expect(page.getByRole('columnheader', { name: '별표2 예치금(만원)' })).toBeHidden()
+  await summary.click()
+  await expect(page.getByRole('columnheader', { name: '별표2 예치금(만원)' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: '1,000', exact: true }).first()).toBeVisible()
+})
+
+test('S17b /runs·/rules 가 503 이면 이력은 에러, 규칙 표는 머리만 남는다', async ({ page }) => {
+  await mockCheongyak(page, {
+    runs: (route) => route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'oops' }),
+    rules: (route) => route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'oops' }),
+  })
+  await openPage(page)
+  await expect(page.getByText('ERROR: 서버 오류: 503')).toBeVisible()
+  await expect(page.locator('summary', { hasText: '⑤ 규칙 표' })).not.toContainText('—')
+  await page.selectOption('#c-sido', '경기')
+  await expect(page.locator('#c-city option')).toHaveCount(1)
+})
+
+test('S18 늦게 온 앞 판정 응답이 새 판정을 덮지 않는다', async ({ page }) => {
+  const first = gate()
+  let calls = 0
+  await mockCheongyak(page, {
+    judge: async (route) => {
+      const body = route.request().postDataJSON() as JudgeRequestBody
+      if (calls++ === 0) {
+        await first.wait
+        await fulfillJson(route, 200, judgeResponse(body)).catch(() => {}) // 브라우저가 이미 끊은 요청이다
+        return
+      }
+      await fulfillJson(route, 200, judgeResponse(body))
+    },
+  })
+  await page.goto('/cheongyak', { waitUntil: 'domcontentloaded' })
+  await expect(countLine(page)).toContainText('판정 중')
+  await page.waitForTimeout(400) // 첫 판정 요청이 나간 뒤에 조건을 바꾼다
+  await page.locator('#c-acct').fill('120')
+  await expect(countLine(page)).not.toContainText('판정 중')
+  first.release()
+  await page.waitForTimeout(300)
+  await expect(countLine(page)).not.toContainText('판정 중')
+  await expect(card(page, A.houseNm)).toContainText('1순위 가능')
 })
