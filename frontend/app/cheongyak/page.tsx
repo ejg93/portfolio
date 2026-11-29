@@ -265,6 +265,7 @@ export default function CheongyakPage() {
     }
   }, [judgeBody])
   const judgeFresh = judgeState.body === judgeBody
+  const judgeFailed = judgeFresh && !!judgeState.error
   const byNotice = useMemo(() => {
     const m = new Map<string, Judgement[]>()
     for (const j of judgeState.results) {
@@ -302,7 +303,8 @@ export default function CheongyakPage() {
   const rows = (notices ?? [])
     .filter((n) => kindOk(n, filters.kind))
     .map((n) => {
-      const js = judgeFresh ? byNotice.get(key(n.houseManageNo, n.pblancNo)) ?? [] : []
+      // 새 판정이 올 때까지 직전 결과를 그린다. 비워 두면 판정 칩이 켜진 채 모든 행이 잠깐 빠진다
+      const js = byNotice.get(key(n.houseManageNo, n.pblancNo)) ?? []
       const types = n.houseTypes.length ? n.houseTypes.filter((t) => sizeOk(t.exclusiveArea, filters.size)) : []
       const judgeOf = (t: HouseTypeView | null) => js.find((j) => t && j.modelNo === t.modelNo) ?? js.find((j) => j.modelNo == null) ?? js[0]
       const visible = (types.length ? types.map(judgeOf) : [judgeOf(null)]).filter((j): j is Judgement => !!j)
@@ -477,7 +479,7 @@ export default function CheongyakPage() {
             {!judgeFresh && ' · 판정 중'}
           </div>
         )}
-        {notices && shown.length === 0 && (
+        {notices && shown.length === 0 && (filters.result === 'all' || (judgeFresh && !judgeFailed)) && (
           <div style={{ padding: '28px', textAlign: 'center', color: 'var(--muted)', border: '1px dashed var(--border)', borderRadius: '8px' }}>
             조건에 맞는 공고가 없다. 검색 조건을 넓혀 본다
           </div>
@@ -497,7 +499,7 @@ export default function CheongyakPage() {
               <button type="button" onClick={() => toggle(k)} aria-expanded={isOpen}
                 style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 12px', alignItems: 'center', width: '100%', padding: '12px 14px', background: 'transparent', border: 0, textAlign: 'left', cursor: 'pointer', color: 'var(--text)' }}>
                 <span style={{ width: '112px', flexShrink: 0 }}>
-                  <span style={badgeStyle(best?.status)}>{best ? statusLabel(best.status, n.kind) : '판정 중'}</span>
+                  <span style={badgeStyle(best?.status)}>{best ? statusLabel(best.status, n.kind) : judgeFailed ? '판정 실패' : '판정 중'}</span>
                   {hasCheck && <span style={{ ...S.mono, display: 'block', marginTop: '4px', fontSize: '11px', color: 'var(--accent2)' }}>● 공고 확인 필요</span>}
                 </span>
                 <span style={{ flex: '1 1 260px', minWidth: 0 }}>
