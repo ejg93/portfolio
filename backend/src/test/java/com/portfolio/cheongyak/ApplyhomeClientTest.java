@@ -6,9 +6,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.JsonNode;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -41,6 +43,16 @@ class ApplyhomeClientTest {
         String rows = IntStream.range(from, from + count)
                 .mapToObj(i -> "{\"HOUSE_MANAGE_NO\":\"" + i + "\"}").collect(Collectors.joining(","));
         return "{\"page\":1,\"perPage\":100,\"currentCount\":" + count + ",\"data\":[" + rows + "]}";
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("본문에서 멈춘 응답 — 상한 시간에 끊고 업스트림 오류로 돌린다")
+    void bodyStallIsUpstreamError() {
+        stub.onStall("/getAPTLttotPblancDetail");
+        ReflectionTestUtils.setField(client, "bodyTimeout", Duration.ofMillis(500));
+        assertThatThrownBy(() -> client.fetchDetails(ApplyhomeKind.APT, LocalDate.of(2026, 1, 1)))
+                .isInstanceOf(UpstreamException.class);
     }
 
     @Test

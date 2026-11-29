@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayOutputStream;
@@ -17,6 +18,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
@@ -25,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 // 공용 StubServer 는 본문을 문자열로만 돌려줘서 PDF 바이트를 못 보낸다. 여기서 JDK HttpServer 를 따로 띄운다
 class NoticeDocClientTest {
 
+    private final CountDownLatch released = new CountDownLatch(1);
     private HttpServer server;
     private String base;
     private NoticeDocClient client;
@@ -43,6 +47,7 @@ class NoticeDocClientTest {
 
     @AfterEach
     void tearDown() {
+        released.countDown();
         server.stop(0);
     }
 
@@ -77,6 +82,24 @@ class NoticeDocClientTest {
 
     private static byte[] utf8(String s) {
         return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("상세 화면 본문이 중간에 멈추면 상한 시간에 끊고 HTTP_ERR — 수집 스레드를 물지 않는다")
+    void bodyStallIsHttpErr() {
+        server.createContext("/detail", ex -> {
+            ex.sendResponseHeaders(200, 1000);
+            ex.getResponseBody().write("<html>".getBytes(StandardCharsets.UTF_8));
+            ex.getResponseBody().flush();
+            try {
+                released.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        ReflectionTestUtils.setField(client, "bodyTimeout", Duration.ofMillis(500));
+        assertThat(client.download(base + "/detail").status()).isEqualTo("HTTP_ERR");
     }
 
     @Test

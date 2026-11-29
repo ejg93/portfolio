@@ -67,6 +67,8 @@ public class NoticeDocClient {
     private Pattern allowedHost = Pattern.compile("(?:[a-z0-9-]+\\.)*applyhome\\.co\\.kr");
     // 공고문 PDF 는 수 MB 다. 이를 크게 넘는 응답은 메모리를 지키려고 읽지 않는다. 테스트가 줄인다
     private int maxBytes = 30 * 1024 * 1024;
+    // 헤더부터 본문 끝까지의 상한. 테스트가 줄인다
+    private Duration bodyTimeout = READ_TIMEOUT;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
 
@@ -154,7 +156,7 @@ public class NoticeDocClient {
                     uri = uri.resolve(location.get());
                     continue;
                 }
-                return new Fetched(res.statusCode(), res.headers(), read(in));
+                return new Fetched(res.statusCode(), res.headers(), TimedHttp.readWithin(in, bodyTimeout, this::read));
             }
         }
     }

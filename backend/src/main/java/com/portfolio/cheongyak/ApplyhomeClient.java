@@ -51,6 +51,8 @@ public class ApplyhomeClient {
     private String cmpetBaseUrl;
 
     private final ObjectMapper mapper = new ObjectMapper();
+    // 헤더부터 본문 끝까지의 상한. 테스트가 줄인다
+    private Duration bodyTimeout = READ_TIMEOUT;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
     private final AtomicInteger calls = new AtomicInteger();
 
@@ -126,7 +128,7 @@ public class ApplyhomeClient {
         calls.incrementAndGet();
         HttpResponse<String> res;
         try {
-            res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            res = TimedHttp.send(httpClient, req, HttpResponse.BodyHandlers.ofString(), bodyTimeout);
         } catch (IOException e) {
             log.warn("청약홈 API {} 연결 실패 - {}", op, e.getClass().getSimpleName());
             throw upstream();

@@ -8,6 +8,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.Function;
 
 /**
@@ -23,6 +24,7 @@ public class StubServer implements AutoCloseable {
 
     private final HttpServer server;
     private final List<String> requests = new ArrayList<>();
+    private final CountDownLatch closed = new CountDownLatch(1);
 
     public StubServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -57,6 +59,21 @@ public class StubServer implements AutoCloseable {
         });
     }
 
+    /** 헤더와 본문 앞 10바이트만 보내고 서버가 닫힐 때까지 멈춘다. 본문 읽기 상한을 시험할 때 쓴다 */
+    public void onStall(String path) {
+        server.createContext(path, exchange -> {
+            exchange.sendResponseHeaders(200, 1000);
+            OutputStream out = exchange.getResponseBody();
+            out.write("0123456789".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            try {
+                closed.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
     private void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String text) throws IOException {
         byte[] body = text.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
@@ -80,6 +97,7 @@ public class StubServer implements AutoCloseable {
 
     @Override
     public void close() {
+        closed.countDown();
         server.stop(0);
     }
 }
