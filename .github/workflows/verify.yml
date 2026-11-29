@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -61,7 +61,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       # doc-lint.sh 는 「HEAD 대비 고친 줄」만 본다. 파일 전체를 보면 남의 말을 옮긴 자리 40여 건이 걸려
       # 그 파일을 아예 못 고치게 된다. CI 에는 그 HEAD 가 없으니 여기서 만든다 —
       # HEAD 를 비교 기준 커밋에 두고 작업트리만 이번 변경분으로 덮으면, 고친 줄이 그대로 미커밋 diff 가 된다.
