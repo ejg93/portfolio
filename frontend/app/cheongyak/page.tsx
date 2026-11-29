@@ -310,7 +310,8 @@ export default function CheongyakPage() {
       const visible = (types.length ? types.map(judgeOf) : [judgeOf(null)]).filter((j): j is Judgement => !!j)
       const best = visible.reduce<Judgement | undefined>((m, j) => (!m || RANK[j.status] > RANK[m.status] ? j : m), undefined)
       const begin = best?.receipt.rank1Begin ?? n.rceptBgnde ?? n.rnk1CrspBgnde
-      const end = best?.receipt.rank1End ?? n.rceptEndde ?? begin
+      // 2순위 판정이면 1순위 마감 뒤에도 2순위로 넣을 수 있다. 공고 전체 접수 종료일(2순위 마지막 날)로 잰다
+      const end = (best?.status === 'RANK2' ? n.rceptEndde ?? best.receipt.rank1End : best?.receipt.rank1End ?? n.rceptEndde) ?? begin
       return { n, types, judgeOf, best, begin, end, hasCheck: visible.some((j) => j.hasCheck) }
     })
     .filter((r) => filters.size === 'all' || r.types.length > 0)
