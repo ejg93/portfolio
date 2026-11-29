@@ -96,6 +96,8 @@ public class NoticeDocClient {
             }
             byte[] chosen = null;
             boolean tooBig = false;
+            // 첨부 서버가 잠깐 막힌 것이면 「PDF 없음」 으로 굳히지 않고 그 상태로 돌려 다음 실행이 다시 받게 한다
+            String transientStatus = null;
             for (String link : links) {
                 Fetched att;
                 try {
@@ -106,6 +108,9 @@ public class NoticeDocClient {
                     continue;
                 }
                 if (att.status() != 200 || !isPdf(att.body())) {
+                    if (transientStatus == null && NoticeDoc.isTransient("HTTP_" + att.status())) {
+                        transientStatus = "HTTP_" + att.status();
+                    }
                     continue;
                 }
                 boolean notice = filename(att.headers()).contains("모집공고");
@@ -117,6 +122,9 @@ public class NoticeDocClient {
                 }
             }
             if (chosen == null) {
+                if (transientStatus != null) {
+                    return new Download(transientStatus, null);
+                }
                 return new Download(tooBig ? NoticeDoc.TOO_BIG : "NO_PDF", null);
             }
             try (PDDocument doc = Loader.loadPDF(chosen)) {

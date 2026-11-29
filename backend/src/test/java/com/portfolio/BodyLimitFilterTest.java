@@ -3,6 +3,9 @@ package com.portfolio;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.servlet.filter.OrderedFormContentFilter;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.OrderUtils;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -82,16 +85,46 @@ class BodyLimitFilterTest {
     }
 
     @Test
-    @DisplayName("본문 없는 요청과 /api 밖 경로는 그대로 넘긴다")
-    void noBodyAndOtherPathsPass() throws Exception {
+    @DisplayName("본문 없는 요청은 그대로 넘긴다")
+    void noBodyPasses() throws Exception {
         AtomicReference<Integer> calls = new AtomicReference<>(0);
         FilterChain count = (req, res) -> calls.set(calls.get() + 1);
         filter.doFilter(new MockHttpServletRequest("GET", "/api/jobs"), response, count);
         filter.doFilter(new MockHttpServletRequest("POST", "/api/cheongyak/collect"), response, count);
-        MockHttpServletRequest other = new MockHttpServletRequest("POST", "/elsewhere");
-        other.setContent(new byte[BodyLimitFilter.MAX_BYTES + 1]);
-        filter.doFilter(other, response, count);
-        assertThat(calls.get()).isEqualTo(3);
+        assertThat(calls.get()).isEqualTo(2);
         assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("경로를 인코딩하거나 ;매개변수를 붙여도 상한이 걸린다 — MVC 는 그 경로를 /api 로 읽는다")
+    void encodedPathIsLimited() throws Exception {
+        for (String uri : new String[] {"/%61pi/cheongyak/judge", "/api;x/cheongyak/judge", "/elsewhere"}) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", uri);
+            req.setContent(new byte[BodyLimitFilter.MAX_BYTES + 1]);
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            AtomicReference<Boolean> called = new AtomicReference<>(false);
+            filter.doFilter(req, res, (rq, rs) -> called.set(true));
+            assertThat(res.getStatus()).as(uri).isEqualTo(413);
+            assertThat(called.get()).as(uri).isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("폼 본문을 읽는 FormContentFilter 보다 먼저 돈다")
+    void runsBeforeFormContentFilter() {
+        assertThat(OrderUtils.getOrder(BodyLimitFilter.class, Ordered.LOWEST_PRECEDENCE))
+                .isLessThan(OrderedFormContentFilter.DEFAULT_ORDER);
+    }
+
+    @Test
+    @DisplayName("multipart 본문은 415 — 받는 엔드포인트가 없고, 서블릿이 계수 스트림을 거치지 않고 읽는다")
+    void multipartIsRejected() throws Exception {
+        MockHttpServletRequest req = undeclared(new byte[16]);
+        req.setContentType("multipart/form-data; boundary=x");
+        AtomicReference<Boolean> called = new AtomicReference<>(false);
+        filter.doFilter(req, response, (rq, rs) -> called.set(true));
+        assertThat(response.getStatus()).isEqualTo(415);
+        assertThat(response.getContentAsString()).contains("\"code\":\"UNSUPPORTED_MEDIA_TYPE\"");
+        assertThat(called.get()).isFalse();
     }
 }

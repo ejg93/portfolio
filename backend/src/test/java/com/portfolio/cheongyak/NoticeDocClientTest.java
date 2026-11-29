@@ -246,4 +246,32 @@ class NoticeDocClientTest {
         serve("/detail", 500, null, utf8("err"));
         assertThat(client.fetch("APT", base + "/detail").status()).isEqualTo("HTTP_500");
     }
+
+    @Test
+    @DisplayName("첨부가 5xx 라 고른 PDF 가 없으면 HTTP_5xx — 다음 실행에 다시 받는다")
+    void attachmentServerErrorIsTransient() {
+        serve("/detail", 200, null, utf8("<a href=\"" + base + "/att?no=1\">x</a>"));
+        serve("/att", 503, null, utf8("busy"));
+        String status = client.fetch("APT", base + "/detail").status();
+        assertThat(status).isEqualTo("HTTP_503");
+        assertThat(NoticeDoc.isTransient(status)).isTrue();
+    }
+
+    @Test
+    @DisplayName("첨부 하나가 5xx 여도 다른 첨부가 PDF 면 그것을 읽는다")
+    void attachmentServerErrorThenPdf() throws IOException {
+        byte[] body = pdf("NOTICE BODY");
+        serve("/detail", 200, null, utf8("<a href=\"" + base + "/att?sn=1\">a</a><a href=\"" + base + "/att?sn=2\">b</a>"));
+        server.createContext("/att", ex -> {
+            boolean first = ex.getRequestURI().getQuery().contains("sn=1");
+            byte[] out = first ? utf8("err") : body;
+            ex.sendResponseHeaders(first ? 500 : 200, out.length);
+            try (OutputStream o = ex.getResponseBody()) {
+                o.write(out);
+            }
+        });
+        NoticeDocClient.Download d = client.download(base + "/detail");
+        assertThat(d.status()).isEqualTo("OK");
+        assertThat(d.text()).contains("NOTICE BODY");
+    }
 }
