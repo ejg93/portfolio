@@ -107,14 +107,24 @@ function representative(types: HouseTypeView[]) {
 
 const areaOf = (houseTy: string | null) => (houseTy ? parseFloat(houseTy) : NaN)
 
-/** 주택형 이름이 API 마다 조금 달라(084.9700A · 084A) 앞 전용면적 숫자로도 맞춘다 */
-function sameType(a: string | null, b: string | null) {
-  if (!a || !b) return false
-  return a === b || Math.floor(areaOf(a)) === Math.floor(areaOf(b))
+const suffixOf = (houseTy: string) => (houseTy.match(/[A-Za-z]*$/)?.[0] ?? '').toUpperCase()
+
+/**
+ * 주택형 이름이 API 마다 조금 달라(084.9700A · 084A) 이름이 같은 줄을 먼저 찾는다.
+ * 없으면 전용면적 정수부와 끝 글자가 둘 다 같은 줄 — 한 공고에 084.9443A·084.9210B 가 같이 온다.
+ * 그것도 없으면 정수부만 같은 줄이 하나뿐일 때 그 줄
+ */
+function pickType<T extends { houseTy: string | null }>(rows: T[], houseTy: string | null, ok: (r: T) => boolean): T | undefined {
+  if (!houseTy) return undefined
+  const cands = rows.filter((r) => r.houseTy && ok(r))
+  const sameArea = cands.filter((r) => Math.floor(areaOf(r.houseTy)) === Math.floor(areaOf(houseTy)))
+  return cands.find((r) => r.houseTy === houseTy)
+    ?? sameArea.find((r) => suffixOf(r.houseTy!) === suffixOf(houseTy))
+    ?? (sameArea.length === 1 ? sameArea[0] : undefined)
 }
 
 function rateOf(t: HouseTypeView, rows: Cmpet[]) {
-  const r = rows.find((c) => sameType(c.houseTy, t.houseTy) && (c.rankCode === 0 || (c.rankCode === 1 && c.resideNm.startsWith('해당'))))
+  const r = pickType(rows, t.houseTy, (c) => c.rankCode === 0 || (c.rankCode === 1 && c.resideNm.startsWith('해당')))
   return !r ? '—' : r.cmpetRate != null ? `${r.cmpetRate}:1` : shortfall(r.cmpetText) ?? '—'
 }
 
@@ -125,7 +135,7 @@ function shortfall(text: string | null) {
 }
 
 function minScoreOf(t: HouseTypeView, rows: Score[]) {
-  return rows.find((c) => sameType(c.houseTy, t.houseTy) && c.resideNm.startsWith('해당'))?.minScore ?? '—'
+  return pickType(rows, t.houseTy, (c) => c.resideNm.startsWith('해당'))?.minScore ?? '—'
 }
 
 function docTags(n: NoticeView) {
@@ -237,19 +247,25 @@ export default function CheongyakPage() {
   const [judgeState, setJudgeState] = useState<{ body: string | null; results: Judgement[]; error: string | null }>({ body: null, results: [], error: null })
   useEffect(() => {
     if (!judgeBody) return
+    // 조건이 바뀌면 앞 요청을 끊는다. 늦게 온 앞 응답이 새 판정 자리를 덮으면 「판정 중」 에 갇힌다
+    const ac = new AbortController()
     const t = setTimeout(() => {
-      fetch(`${CHEONGYAK}/judge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: judgeBody })
+      fetch(`${CHEONGYAK}/judge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: judgeBody, signal: ac.signal })
         .then(async (r) => {
           const d = await r.json().catch(() => ({}))
           if (!r.ok) throw new Error(d.message ?? `서버 오류: ${r.status}`)
           return d
         })
-        .then((d) => setJudgeState({ body: judgeBody, results: d.results ?? [], error: null }))
-        .catch((e: Error) => setJudgeState({ body: judgeBody, results: [], error: e.message }))
+        .then((d) => !ac.signal.aborted && setJudgeState({ body: judgeBody, results: d.results ?? [], error: null }))
+        .catch((e: Error) => !ac.signal.aborted && setJudgeState({ body: judgeBody, results: [], error: e.message }))
     }, 300)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t)
+      ac.abort()
+    }
   }, [judgeBody])
   const judgeFresh = judgeState.body === judgeBody
+  const judgeFailed = judgeFresh && !!judgeState.error
   const byNotice = useMemo(() => {
     const m = new Map<string, Judgement[]>()
     for (const j of judgeState.results) {
@@ -287,14 +303,17 @@ export default function CheongyakPage() {
   const rows = (notices ?? [])
     .filter((n) => kindOk(n, filters.kind))
     .map((n) => {
-      const js = judgeFresh ? byNotice.get(key(n.houseManageNo, n.pblancNo)) ?? [] : []
+      // 새 판정이 올 때까지 직전 결과를 그린다. 비워 두면 판정 칩이 켜진 채 모든 행이 잠깐 빠진다
+      const js = byNotice.get(key(n.houseManageNo, n.pblancNo)) ?? []
       const types = n.houseTypes.length ? n.houseTypes.filter((t) => sizeOk(t.exclusiveArea, filters.size)) : []
       const judgeOf = (t: HouseTypeView | null) => js.find((j) => t && j.modelNo === t.modelNo) ?? js.find((j) => j.modelNo == null) ?? js[0]
       const visible = (types.length ? types.map(judgeOf) : [judgeOf(null)]).filter((j): j is Judgement => !!j)
       const best = visible.reduce<Judgement | undefined>((m, j) => (!m || RANK[j.status] > RANK[m.status] ? j : m), undefined)
       const begin = best?.receipt.rank1Begin ?? n.rceptBgnde ?? n.rnk1CrspBgnde
-      const end = best?.receipt.rank1End ?? n.rceptEndde ?? begin
-      return { n, types, judgeOf, best, begin, end, hasCheck: visible.some((j) => j.hasCheck) }
+      // 2순위 판정이면 1순위 마감 뒤에도 2순위로 넣을 수 있다. 공고 전체 접수 종료일(2순위 마지막 날)로 잰다
+      const rank1End = best?.receipt.rank1End ?? n.rceptEndde ?? begin
+      const end = (best?.status === 'RANK2' ? n.rceptEndde ?? best.receipt.rank1End : rank1End) ?? begin
+      return { n, types, judgeOf, best, begin, end, rank1End, hasCheck: visible.some((j) => j.hasCheck) }
     })
     .filter((r) => filters.size === 'all' || r.types.length > 0)
   const shown = rows
@@ -462,12 +481,12 @@ export default function CheongyakPage() {
             {!judgeFresh && ' · 판정 중'}
           </div>
         )}
-        {notices && shown.length === 0 && (
+        {notices && shown.length === 0 && (filters.result === 'all' || (judgeFresh && !judgeFailed)) && (
           <div style={{ padding: '28px', textAlign: 'center', color: 'var(--muted)', border: '1px dashed var(--border)', borderRadius: '8px' }}>
             조건에 맞는 공고가 없다. 검색 조건을 넓혀 본다
           </div>
         )}
-        {shown.map(({ n, types, judgeOf, best, begin, end, hasCheck }) => {
+        {shown.map(({ n, types, judgeOf, best, begin, end, rank1End, hasCheck }) => {
           const k = key(n.houseManageNo, n.pblancNo)
           const isOpen = open.has(k)
           const rowTypes = types.length ? types : []
@@ -482,7 +501,7 @@ export default function CheongyakPage() {
               <button type="button" onClick={() => toggle(k)} aria-expanded={isOpen}
                 style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 12px', alignItems: 'center', width: '100%', padding: '12px 14px', background: 'transparent', border: 0, textAlign: 'left', cursor: 'pointer', color: 'var(--text)' }}>
                 <span style={{ width: '112px', flexShrink: 0 }}>
-                  <span style={badgeStyle(best?.status)}>{best ? statusLabel(best.status, n.kind) : '판정 중'}</span>
+                  <span style={badgeStyle(best?.status)}>{best ? statusLabel(best.status, n.kind) : judgeFailed ? '판정 실패' : '판정 중'}</span>
                   {hasCheck && <span style={{ ...S.mono, display: 'block', marginTop: '4px', fontSize: '11px', color: 'var(--accent2)' }}>● 공고 확인 필요</span>}
                 </span>
                 <span style={{ flex: '1 1 260px', minWidth: 0 }}>
@@ -500,10 +519,10 @@ export default function CheongyakPage() {
                   <span style={{ display: 'block', fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
                     {n.areaNm} · 공고 {n.rcritPblancDe?.slice(5)} · {n.houseTypes.length}개 주택형 · 일반 {genTotal}세대
                   </span>
-                  {(n.resultStatus === 'OK' || n.refScore || mkt.ratio != null) && (
+                  {(n.topRate != null || n.minScore != null || n.refScore || mkt.ratio != null) && (
                     <span style={{ display: 'block', fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
-                      {n.resultStatus === 'OK' && n.topRate != null && <span style={S.tag}>경쟁률 최고 {n.topRate}:1</span>}
-                      {n.resultStatus === 'OK' && n.minScore != null && <span style={S.tag}>최저 당첨가점 {n.minScore}</span>}
+                      {n.topRate != null && <span style={S.tag}>경쟁률 최고 {n.topRate}:1</span>}
+                      {n.minScore != null && <span style={S.tag}>최저 당첨가점 {n.minScore}</span>}
                       {n.refScore && (
                         <span style={S.tag}>
                           {n.refScore.basis === 'LAWD' ? '이 시군구' : '이 시도'} 최근 1년 최저 당첨가점 중앙값 {n.refScore.median}
@@ -520,7 +539,7 @@ export default function CheongyakPage() {
                 </span>
                 <span style={{ ...S.mono, fontSize: '12px', textAlign: 'right', marginLeft: 'auto' }}>
                   <span style={{ display: 'block', fontWeight: 600, color: state === '마감' ? 'var(--muted)' : state === '접수 중' ? 'var(--accent)' : 'var(--accent3)' }}>{state}</span>
-                  {n.kind === 'REMNDR' ? '접수' : `1순위 ${best?.receipt.label ?? ''}`} {begin?.slice(5)}{end && end !== begin ? `~${end.slice(5)}` : ''}
+                  {n.kind === 'REMNDR' ? '접수' : `1순위 ${best?.receipt.label ?? ''}`} {begin?.slice(5)}{rank1End && rank1End !== begin ? `~${rank1End.slice(5)}` : ''}{end && end !== rank1End ? ` · 2순위까지 ~${end.slice(5)}` : ''}
                 </span>
               </button>
               {isOpen && (
@@ -588,7 +607,7 @@ export default function CheongyakPage() {
                       )}
                     </>
                   ) : (
-                    <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '8px' }}>판정을 받는 중이다</div>
+                    <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '8px' }}>{judgeFailed ? '판정을 받지 못했다' : '판정을 받는 중이다'}</div>
                   )}
                   {n.pblancUrl && (
                     <div style={{ textAlign: 'right', marginTop: '8px', fontSize: '12px' }}>
