@@ -2,6 +2,7 @@ package com.portfolio.cheongyak;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,6 +40,13 @@ public final class NoticeDocExtractor {
         {"충남", "충남"}, {"전라북도", "전북"}, {"전북", "전북"}, {"전라남도", "전남"}, {"전남", "전남"},
         {"경상북도", "경북"}, {"경북", "경북"}, {"경상남도", "경남"}, {"경남", "경남"}, {"제주", "제주"},
     };
+
+    // 시도 표기 그 자체인 낱말. 「광주시」 는 경기 광주시와 섞여서 넣지 않는다
+    private static final Set<String> SIDO_TOKENS = Set.of("서울", "서울시", "서울특별시", "인천", "인천시", "인천광역시",
+            "부산", "부산시", "부산광역시", "대구", "대구시", "대구광역시", "광주광역시", "대전", "대전시", "대전광역시",
+            "울산", "울산시", "울산광역시", "세종", "세종시", "세종특별자치시");
+    private static final Pattern CITY_TOKEN = Pattern.compile("[가-힣]+(?:시|군|구)");
+    private static final Pattern PARTICLE = Pattern.compile("(?:와|과|의|및|또는)$");
 
     private NoticeDocExtractor() {
     }
@@ -80,7 +88,7 @@ public final class NoticeDocExtractor {
 
     /**
      * 지역 문구 → 수도권 · 전국 · 서울/인천/경기(여럿이면 ·) · 수도권 밖 시도 하나(짧은 이름).
-     * 어느 것도 못 고르면 null(「해당 주택건설지역인 수원특례시」 처럼 시 단위만 적힌 경우) — 판정은 공고 확인으로 간다
+     * 시·군·구가 적혀 있거나 어느 것도 못 고르면 null(「경기도 평택시」·「해당 주택건설지역인 수원특례시」) — 판정은 공고 확인으로 간다
      */
     static String area(String s) {
         if (s.contains("수도권")) {
@@ -88,6 +96,9 @@ public final class NoticeDocExtractor {
         }
         if (s.contains("전국") || s.contains("국내")) {
             return "전국";
+        }
+        if (hasCity(s)) {
+            return null;
         }
         List<String> hits = new ArrayList<>();
         for (String sido : List.of("서울", "인천", "경기")) {
@@ -108,6 +119,17 @@ public final class NoticeDocExtractor {
             }
         }
         return other;
+    }
+
+    /** 시도 아래 시·군·구까지 적힌 문구인가. 「경기도 평택시」 를 경기로 넓히면 자격 없는 사람이 신청 가능으로 뜬다 */
+    static boolean hasCity(String s) {
+        for (String raw : s.split("[^가-힣]+")) {
+            String token = SIDO_TOKENS.contains(raw) ? raw : PARTICLE.matcher(raw).replaceFirst("");
+            if (!SIDO_TOKENS.contains(token) && CITY_TOKEN.matcher(token).matches()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Integer rewinYears(String flat, String head) {

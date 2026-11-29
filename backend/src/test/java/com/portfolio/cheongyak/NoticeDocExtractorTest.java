@@ -84,6 +84,22 @@ class NoticeDocExtractorTest {
         assertThat(city.remndrHomeless()).isTrue();
     }
 
+    private static String area(String text) {
+        return NoticeDocExtractor.extract("REMNDR", text).remndrArea();
+    }
+
+    @Test
+    @DisplayName("무순위 자격이 시도 아래 시·군·구까지 적혀 있으면 null — 시도로 넓히지 않는다")
+    void remndrCityUnderSido() {
+        assertThat(area("현재 경기도 평택시에 거주하는 무주택세대구성원")).isNull();
+        assertThat(area("현재 인천광역시 서구에 거주하는 성년자")).isNull();
+        assertThat(area("현재 경기도 광주시에 거주하는 성년자")).isNull();
+        assertThat(area("현재 서울특별시 및 경기도에 거주하는 성년자")).isEqualTo("서울·경기");
+        assertThat(area("현재 서울시에 거주하는 성년자")).isEqualTo("서울");
+        assertThat(area("현재 대구에 거주하는 성년자")).isEqualTo("대구");
+        assertThat(area("현재 대구광역시에 거주하는 성년자")).isEqualTo("대구");
+    }
+
     @Test
     @DisplayName("가점제 비율 표 — 60㎡ 이하 40, 85㎡ 이하 70, 85㎡ 초과 「-」 는 0")
     void pointShareTable() {

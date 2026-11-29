@@ -74,7 +74,8 @@ public final class Judge {
             r.add(Reason.check("DOC_MISSING", "공고문을 못 읽음 — 거주지 자격 직접 확인", "공고문"));
         } else {
             String sido = a.residenceSido();
-            boolean ok = "전국".equals(area) || area.equals(sido) || ("수도권".equals(area) && RuleTables.CAPITAL.contains(sido));
+            // 공고문 값은 「서울·경기」 처럼 시도 여럿일 수 있다
+            boolean ok = "전국".equals(area) || List.of(area.split("·")).contains(sido) || ("수도권".equals(area) && RuleTables.CAPITAL.contains(sido));
             if (ok) {
                 r.add(Reason.pass(Reason.ELIGIBILITY, "REMNDR_AREA", "거주지 자격 " + area + " — " + sido + " 거주", "공고문"));
             } else {
