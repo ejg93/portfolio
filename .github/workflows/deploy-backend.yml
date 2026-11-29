@@ -24,7 +24,14 @@ jobs:
     name: Railway 로 올린다
     runs-on: ubuntu-latest
     # 손으로 돌릴 때는 conclusion 이 없다. verify 가 돌아서 온 경우에만 초록을 따진다
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # workflow_run 의 branches 는 fork 의 같은 이름 브랜치에도 맞는다. fork 의 main 에서 온 PR 이 verify 를 통과하면
+    # 그 커밋이 배포된다. 그래서 verify 를 돌린 이벤트·브랜치·저장소를 직접 본다
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     steps:
       - uses: actions/checkout@v4
         with:
