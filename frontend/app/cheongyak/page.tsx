@@ -517,10 +517,10 @@ export default function CheongyakPage() {
                   <span style={{ display: 'block', fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
                     {n.areaNm} · 공고 {n.rcritPblancDe?.slice(5)} · {n.houseTypes.length}개 주택형 · 일반 {genTotal}세대
                   </span>
-                  {(n.resultStatus === 'OK' || n.refScore || mkt.ratio != null) && (
+                  {(n.topRate != null || n.minScore != null || n.refScore || mkt.ratio != null) && (
                     <span style={{ display: 'block', fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
-                      {n.resultStatus === 'OK' && n.topRate != null && <span style={S.tag}>경쟁률 최고 {n.topRate}:1</span>}
-                      {n.resultStatus === 'OK' && n.minScore != null && <span style={S.tag}>최저 당첨가점 {n.minScore}</span>}
+                      {n.topRate != null && <span style={S.tag}>경쟁률 최고 {n.topRate}:1</span>}
+                      {n.minScore != null && <span style={S.tag}>최저 당첨가점 {n.minScore}</span>}
                       {n.refScore && (
                         <span style={S.tag}>
                           {n.refScore.basis === 'LAWD' ? '이 시군구' : '이 시도'} 최근 1년 최저 당첨가점 중앙값 {n.refScore.median}
