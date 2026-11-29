@@ -224,7 +224,7 @@ public class CollectService {
         return repo.findRun(id).orElseThrow();
     }
 
-    /** 당첨 발표가 지난 공고의 경쟁률·당첨가점. 발표 뒤 RESULT_GRACE_DAYS 안에 비어 있으면 다음 실행에 다시 본다 */
+    /** 당첨 발표가 지난 공고의 경쟁률·당첨가점. 발표 뒤 RESULT_GRACE_DAYS 안에 비어 있거나 APT 가점이 아직 없으면 다음 실행에 다시 본다 */
     private void results(long id, LocalDate today, CollectRun.CollectRunBuilder b) {
         LocalDate since = today.minusDays(RESULT_WINDOW_DAYS);
         int fetched = 0;
@@ -261,11 +261,18 @@ public class CollectService {
                 }
                 failStreak = 0;
                 fetched++;
+                boolean scored = scores.stream().anyMatch(s -> s.minScore() != null || s.maxScore() != null);
+                boolean inGrace = !n.przwnerDe().plusDays(RESULT_GRACE_DAYS).isBefore(today);
                 try {
-                    if (!cmpet.isEmpty() || !scores.isEmpty()) {
+                    if (apt && !scored && inGrace) {
+                        // 가점은 발표 며칠 뒤에 올라온다. 경쟁률은 보이게 저장하고 상태는 비워 다음 실행이 다시 받는다
+                        if (!cmpet.isEmpty() || !scores.isEmpty()) {
+                            repo.replaceResults(hmn, pno, cmpet, scores, null);
+                        }
+                    } else if (!cmpet.isEmpty() || !scores.isEmpty()) {
                         repo.replaceResults(hmn, pno, cmpet, scores, RESULT_OK);
                         ok++;
-                    } else if (n.przwnerDe().plusDays(RESULT_GRACE_DAYS).isBefore(today)) {
+                    } else if (!inGrace) {
                         repo.replaceResults(hmn, pno, cmpet, scores, RESULT_NONE);
                     }
                 } catch (DataIntegrityViolationException e) {
