@@ -146,7 +146,14 @@ public class CollectService {
                         types = NoticeMapper.toHouseTypes(kind, n, client.fetchHouseTypes(kind, n.pblancNo()));
                         pause(GAP_ODCLOUD_MS);
                     }
-                    int r = repo.saveNoticeWithTypes(n, change, types);
+                    int r;
+                    try {
+                        r = repo.saveNoticeWithTypes(n, change, types);
+                    } catch (DataIntegrityViolationException e) {
+                        // 컬럼에 안 들어가는 공고 하나가 수집 전체를 FAIL 로 만들면 그 공고가 있는 동안 매 실행이 FAIL 이다
+                        log.warn("수집 {} 공고 저장 실패 {}:{} — {}", id, n.houseManageNo(), n.pblancNo(), e.getClass().getSimpleName());
+                        continue;
+                    }
                     fetched++;
                     inserted += r == 1 ? 1 : 0;
                     updated += r == 2 ? 1 : 0;

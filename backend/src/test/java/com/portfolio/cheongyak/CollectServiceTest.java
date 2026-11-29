@@ -117,6 +117,20 @@ class CollectServiceTest {
     }
 
     @Test
+    @DisplayName("컬럼에 안 들어가는 공고 하나는 건너뛰고 나머지를 저장한다 — 수집은 OK")
+    void saveFailureSkipsOneNotice() {
+        when(client.fetchDetails(eq(ApplyhomeKind.APT), any())).thenReturn(List.of(
+                detail("1", "01", "01", "첫째"), detail("2", "01", "01", "가".repeat(201)), detail("3", "01", "01", "셋째")));
+        CollectRun run = service.run(running(), SINCE);
+
+        assertThat(run.status()).isEqualTo(CollectRun.OK);
+        assertThat(run.fetched()).isEqualTo(2);
+        assertThat(repo.findNotice("1", "1")).isPresent();
+        assertThat(repo.findNotice("2", "2")).isEmpty();
+        assertThat(repo.findNotice("3", "3")).isPresent();
+    }
+
+    @Test
     @DisplayName("공고문을 못 받아도(NO_LINK) 수집은 OK, 받은 수 0")
     void docFailureKeepsRunOk() {
         fiveKinds();
