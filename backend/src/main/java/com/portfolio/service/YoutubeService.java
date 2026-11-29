@@ -18,9 +18,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Slf4j
@@ -37,6 +41,14 @@ public class YoutubeService {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration READ_TIMEOUT    = Duration.ofSeconds(20);
 
+    // 같은 영상을 다시 열 때 유튜브를 또 부르지 않는다
+    private static final Duration CACHE_TTL = Duration.ofMinutes(10);
+    private static final int CACHE_MAX = 20;
+    // 하루 할당량 10,000 을 한 사람이 못 비우게 한다. 300 × 24 = 7,200
+    private static final int HOURLY_CALLS = 300;
+    private static final String RATE_LIMITED = "RATE_LIMITED";
+    private static final Duration BUDGET_WINDOW = Duration.ofHours(1);
+
     @Value("${youtube.api.key}")
     private String apiKey;
 
@@ -44,13 +56,31 @@ public class YoutubeService {
     @Value("${youtube.api.base-url:https://www.googleapis.com/youtube/v3}")
     private String baseUrl;
 
+    // 캐시 수명과 호출 한도의 시계. 테스트가 바꾼다
+    private InstantSource clock = InstantSource.system();
     private final ObjectMapper mapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT)
             .build();
+    // 영상 ID → 수집 결과. 꺼낸 순서로 줄 세워 가장 오래 안 쓴 것부터 버린다
+    private final Map<String, Cached> cache = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Cached> eldest) {
+            return size() > CACHE_MAX;
+        }
+    };
+    private Instant windowStart;
+    private int used;
 
     // ── 댓글 수집 ─────────────────────────────────────────
     public ObjectNode fetchComments(String videoId) throws Exception {
+        Cached hit;
+        synchronized (cache) {
+            hit = cache.get(videoId);
+        }
+        if (hit != null && clock.instant().isBefore(hit.at().plus(CACHE_TTL))) {
+            return hit.body();
+        }
         String videoTitle = fetchVideoTitle(videoId);
         List<ObjectNode> comments = new ArrayList<>();
         String pageToken = null;
@@ -110,6 +140,9 @@ public class YoutubeService {
         ArrayNode arr = mapper.createArrayNode();
         comments.forEach(arr::add);
         result.set("comments", arr);
+        synchronized (cache) {
+            cache.put(videoId, new Cached(result, clock.instant()));
+        }
         return result;
     }
 
@@ -153,6 +186,13 @@ public class YoutubeService {
             JsonNode items = res.path("items");
             if (items.size() == 0) return "";
             return items.get(0).path("snippet").path("title").asString("");
+        } catch (UpstreamException e) {
+            // 호출 한도는 제목만의 실패가 아니다. 삼키면 다음 호출이 같은 이유로 또 실패한다
+            if (RATE_LIMITED.equals(e.getCode())) {
+                throw e;
+            }
+            log.warn("영상 제목 조회 실패: {}", e.getMessage());
+            return "";
         } catch (Exception e) {
             log.warn("영상 제목 조회 실패: {}", e.getMessage());
             return "";
@@ -164,8 +204,22 @@ public class YoutubeService {
         return URLEncoder.encode(v == null ? "" : v, StandardCharsets.UTF_8);
     }
 
+    /** 유튜브를 부르기 전에 한 번씩 센다. 창은 첫 호출부터 한 시간이고, 한도를 넘으면 부르지 않고 429 */
+    private synchronized void spend() {
+        Instant now = clock.instant();
+        if (windowStart == null || !now.isBefore(windowStart.plus(BUDGET_WINDOW))) {
+            windowStart = now;
+            used = 0;
+        }
+        if (used >= HOURLY_CALLS) {
+            throw new UpstreamException(HttpStatus.TOO_MANY_REQUESTS, RATE_LIMITED, "유튜브 호출이 시간당 한도를 넘었다");
+        }
+        used++;
+    }
+
     // ── HTTP GET ──────────────────────────────────────────
     private JsonNode get(String url) throws Exception {
+        spend();
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .timeout(READ_TIMEOUT)
@@ -212,5 +266,8 @@ public class YoutubeService {
             default -> new UpstreamException(HttpStatus.BAD_GATEWAY, "UPSTREAM_ERROR",
                     "YouTube API 응답이 정상이 아니다");
         };
+    }
+
+    private record Cached(ObjectNode body, Instant at) {
     }
 }

@@ -43,9 +43,9 @@ class YoutubeControllerTest {
         body.put("total", 2);
         body.set("comments", mapper.createArrayNode());
 
-        given(youtubeService.fetchComments("abc123")).willReturn(body);
+        given(youtubeService.fetchComments("abc123XYZ_-")).willReturn(body);
 
-        mvc.perform(get("/api/youtube/comments").param("videoId", "abc123"))
+        mvc.perform(get("/api/youtube/comments").param("videoId", "abc123XYZ_-"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.videoTitle").value("테스트 영상"))
                 .andExpect(jsonPath("$.total").value(2))
@@ -66,7 +66,7 @@ class YoutubeControllerTest {
                 .willThrow(new UpstreamException(HttpStatus.TOO_MANY_REQUESTS, "QUOTA_EXCEEDED",
                         "YouTube API 하루 할당량을 다 썼다"));
 
-        mvc.perform(get("/api/youtube/comments").param("videoId", "abc123"))
+        mvc.perform(get("/api/youtube/comments").param("videoId", "abc123XYZ_-"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("QUOTA_EXCEEDED"))
                 .andExpect(jsonPath("$.message").value("YouTube API 하루 할당량을 다 썼다"));
@@ -92,7 +92,7 @@ class YoutubeControllerTest {
         given(youtubeService.fetchComments(anyString()))
                 .willThrow(new RuntimeException("<code><a href=\"/youtube/v3/docs\">videoId</a></code> 어쩌고"));
 
-        mvc.perform(get("/api/youtube/comments").param("videoId", "abc123"))
+        mvc.perform(get("/api/youtube/comments").param("videoId", "abc123XYZ_-"))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("UPSTREAM_ERROR"))
                 .andExpect(content().string(not(containsString("<code>"))));
@@ -161,5 +161,38 @@ class YoutubeControllerTest {
         mvc.perform(get("/api/youtube/replies").param("commentId", "c1"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("QUOTA_EXCEEDED"));
+    }
+
+    @Test
+    @DisplayName("videoId 가 11자 ID 꼴이 아니면 400 이고 유튜브를 안 부른다")
+    void commentsMalformedVideoId() throws Exception {
+        for (String id : new String[] {"abc", "dQw4w9WgXcQx", "dQw4w9WgXc ", "dQw4w9WgX&Q", "가나다라마바사아자차카"}) {
+            mvc.perform(get("/api/youtube/comments").param("videoId", id))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        verifyNoInteractions(youtubeService);
+    }
+
+    @Test
+    @DisplayName("commentId 가 ID 꼴이 아니면 400 이고 유튜브를 안 부른다")
+    void repliesMalformedCommentId() throws Exception {
+        for (String id : new String[] {"a/b", "a b", "a&key=x", "x".repeat(121)}) {
+            mvc.perform(get("/api/youtube/replies").param("commentId", id))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        verifyNoInteractions(youtubeService);
+    }
+
+    @Test
+    @DisplayName("답글 ID 는 점이 든 꼴(부모.자식)도 받는다")
+    void repliesDottedCommentId() throws Exception {
+        ObjectNode body = mapper.createObjectNode();
+        body.set("replies", mapper.createArrayNode());
+        given(youtubeService.fetchReplies("UgxKREWxIgDrw8w2e_Z4AaABAg.9abcDEF-_1")).willReturn(body);
+
+        mvc.perform(get("/api/youtube/replies").param("commentId", "UgxKREWxIgDrw8w2e_Z4AaABAg.9abcDEF-_1"))
+                .andExpect(status().isOk());
     }
 }
