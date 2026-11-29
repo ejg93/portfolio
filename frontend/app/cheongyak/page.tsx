@@ -237,17 +237,22 @@ export default function CheongyakPage() {
   const [judgeState, setJudgeState] = useState<{ body: string | null; results: Judgement[]; error: string | null }>({ body: null, results: [], error: null })
   useEffect(() => {
     if (!judgeBody) return
+    // 조건이 바뀌면 앞 요청을 끊는다. 늦게 온 앞 응답이 새 판정 자리를 덮으면 「판정 중」 에 갇힌다
+    const ac = new AbortController()
     const t = setTimeout(() => {
-      fetch(`${CHEONGYAK}/judge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: judgeBody })
+      fetch(`${CHEONGYAK}/judge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: judgeBody, signal: ac.signal })
         .then(async (r) => {
           const d = await r.json().catch(() => ({}))
           if (!r.ok) throw new Error(d.message ?? `서버 오류: ${r.status}`)
           return d
         })
-        .then((d) => setJudgeState({ body: judgeBody, results: d.results ?? [], error: null }))
-        .catch((e: Error) => setJudgeState({ body: judgeBody, results: [], error: e.message }))
+        .then((d) => !ac.signal.aborted && setJudgeState({ body: judgeBody, results: d.results ?? [], error: null }))
+        .catch((e: Error) => !ac.signal.aborted && setJudgeState({ body: judgeBody, results: [], error: e.message }))
     }, 300)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t)
+      ac.abort()
+    }
   }, [judgeBody])
   const judgeFresh = judgeState.body === judgeBody
   const byNotice = useMemo(() => {
