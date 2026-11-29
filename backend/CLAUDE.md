@@ -1,6 +1,6 @@
 # backend — Spring Boot 4 API
 
-Java 17 + Spring Boot 4.1.1. 프론트가 호출하는 REST API를 제공하고, Railway가 이 폴더를 루트로 배포한다. DB 는 Railway Postgres(청약 공고 저장용) 하나다. Flyway 가 `src/main/resources/db/migration` 을 기동 때 적용한다.
+Java 17 + Spring Boot 4.1.3. 프론트가 호출하는 REST API를 제공하고, Railway가 이 폴더를 루트로 배포한다. DB 는 Railway Postgres(청약 공고 저장용) 하나다. Flyway 가 `src/main/resources/db/migration` 을 기동 때 적용한다.
 
 ## 구조
 
@@ -26,6 +26,7 @@ com/portfolio/
 | `POST /api/cheongyak/collect` | `CollectController` / `CollectService` | 청약홈 분양정보·경쟁률 API, 청약홈 공고문 첨부, 도로명주소 검색 API, 국토부 실거래 API. `X-Collect-Token` 필요, 202 로 바로 돌려주고 작업 스레드에서 수집 |
 | `GET /api/cheongyak/{notices,runs,runs/{id},rules}` | `CheongyakController` / `CheongyakQueryService` | 없음(Postgres) |
 | `POST /api/cheongyak/judge` | `CheongyakController` / `rules/Judge` | 없음. 요청 본문(신청자 조건)은 로그·DB 에 안 남긴다 |
+| `GET /api/air` | `AirController` / `AirService` | 에어코리아 측정소별 실시간 측정정보. 1시간 캐시, 처리한 실패도 200 에 `ok:false`·`reason` |
 
 **생사 판정용 엔드포인트는 없다.** 2026-09-19 에 `GET /api/battle/health` 를 지웠다 — 꺼져 있는 기능 밑에 앱 전체 판정이 들어가 있었다. 떠 있는지 봐야 하는 자리(`verify.sh`·`dev-up.sh`·`e2e/backend.spec.ts`·배포 워크플로)는 `GET /api/jobs` 를 두들긴다. 사람인 키가 없으면 외부를 안 부르고 바로 `200` 에 `error` 필드를 실어 주므로 값이 싸다. **키를 넣으면 이 호출이 사람인·카카오까지 가서 느려진다** — 그때는 판정 대상을 다시 고른다.
 
@@ -41,7 +42,8 @@ com/portfolio/
 | `juso.key` | 행정안전부 도로명주소 검색 API 승인키(청약 공고 → 법정동코드). 비면 청약 지오코딩·시세를 건너뛴다 |
 | `saramin.access.key` | 채용정보 |
 | `spring.datasource.url`·`username`·`password` | 청약 공고 저장소. 비면 기동이 실패한다 |
-| `data.go.kr.key` | 청약홈 분양정보·경쟁률 API, 국토부 실거래 API(데이터셋마다 활용신청 따로). 공공데이터포털 일반 인증키 **Decoding** |
+| `data.go.kr.key` | 청약홈 분양정보·경쟁률 API, 국토부 실거래 API, 에어코리아 대기오염정보(데이터셋마다 활용신청 따로). 공공데이터포털 일반 인증키 **Decoding** |
+| `air.station` | 미세먼지 위젯 측정소 이름(기본 `중구`) |
 | `cheongyak.collect.token` | 수집 입구 보호 토큰. 비면 수집 입구가 503 |
 | `cheongyak.doc.batch-size` | 실행 한 번에 받는 공고문 수(기본 150, 1초 간격) |
 | `cheongyak.result.batch-size`·`geo.batch-size`·`rtms.batch-size` | 실행 한 번의 경쟁률 공고 수(150)·지오코딩 공고 수(200)·실거래 호출 수(300). 첫 백필은 여러 실행에 나눠 채워진다 |
@@ -76,7 +78,7 @@ spring.datasource.password=cheongyak
 
 테스트 DB 는 H2(PostgreSQL 모드) 메모리다(`src/test/resources/application-test.properties`, `@ActiveProfiles("test")`). 그래서 Flyway SQL 은 H2 와 Postgres 양쪽에서 도는 것만 쓴다 — `ON CONFLICT … DO UPDATE`·JSONB·`::` 캐스트는 H2 PG 모드가 거부한다.
 
-서비스 계층은 가짜 HTTP 서버로 돌린다(`src/test/java/com/portfolio/service/StubServer.java`, JDK 의 `HttpServer` 라 의존성이 안 는다). 진짜 유튜브·사람인·모델 API 를 부르면 키가 있어야 하고 할당량과 상대 쪽 사정에 결과가 흔들린다. 그래서 각 서비스의 주소를 속성으로 뺐다 — `youtube.api.base-url`·`saramin.api.url`·`kakao.keyword.url`·`juso.url`·`anthropic.api.url` 이고, 안 주면 진짜 주소가 기본값이다.
+서비스 계층은 가짜 HTTP 서버로 돌린다(`src/test/java/com/portfolio/service/StubServer.java`, JDK 의 `HttpServer` 라 의존성이 안 는다). 진짜 유튜브·사람인·모델 API 를 부르면 키가 있어야 하고 할당량과 상대 쪽 사정에 결과가 흔들린다. 그래서 각 서비스의 주소를 속성으로 뺐다 — `youtube.api.base-url`·`saramin.api.url`·`kakao.keyword.url`·`juso.url`·`anthropic.api.url`·`air.base-url` 이고, 안 주면 진짜 주소가 기본값이다.
 
 여기서만 잡히는 것: 페이지 토큰을 따라가는 수집 루프, 실패 이유별 상태코드 분류, 급여 문자열 파싱, 지역명 정리, 반복공고 세기, 거리 계산, 모델 요청 본문 모양.
 
